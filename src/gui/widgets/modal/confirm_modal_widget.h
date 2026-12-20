@@ -17,6 +17,8 @@ public:
     ConfirmModalWidget(const Rect& screenBounds);
 
     void show(DisplayManager& display, const String& message);
+    // File opening needs a third choice: normal analysis, fast open, or cancel.
+    void showFileOptions(DisplayManager& display, const String& message);
     void hide();
     bool isVisible() const;
 
@@ -25,6 +27,7 @@ public:
 
     void setOnConfirm(ConfirmCallback callback);
     void setOnCancel(ConfirmCallback callback);
+    void setOnQuick(ConfirmCallback callback);
 
     void requestRedraw() { if (visible) dirty = true; }
 
@@ -36,8 +39,11 @@ private:
     PanelWidget panel;
     TextAreaWidget messageArea; 
     ButtonWidget yesButton;
+    ButtonWidget quickButton;
     ButtonWidget noButton;
+    bool hasQuickOption = false;
 
     ConfirmCallback onConfirm;
     ConfirmCallback onCancel;
+    ConfirmCallback onQuick;
 };

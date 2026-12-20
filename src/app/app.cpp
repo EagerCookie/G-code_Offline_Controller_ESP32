@@ -97,7 +97,10 @@ void App::begin()
     homeScreen.setOnStop([this]()
                          {
         jobRunner.stop();
-        jobRecovery.clear(); });
+        jobRecovery.clear();
+        // Clear the preview and reset the progress indicators and name of the job
+        homeScreen.clearJobInfo();
+    });
 
     homeScreen.setOnFraming([this](){
         if (!homeScreen.hasValidProjectBounds())
@@ -125,7 +128,7 @@ void App::begin()
         int lastSlash = path.lastIndexOf('/');
         String filename = (lastSlash >= 0) ? path.substring(lastSlash + 1) : path;
 
-        confirmModal.show(display, tr(StringId::App_Open_File) + filename + "?"); });
+        confirmModal.showFileOptions(display, tr(StringId::App_Open_File) + filename + "?"); });
 
     screenManager.setOnConsolePress([this]()
                                     { gcodeConsole.show(display); });
@@ -141,18 +144,7 @@ void App::begin()
     confirmModal.setOnConfirm([this](){
         if (confirmTarget == ConfirmModalTarget::LoadFile)
         {
-            loadingModal.show(tr(StringId::App_Loading_File));
-            loadingModal.draw(display);
-
-            IStorageDriver &driver = storageManager.getDriver(pendingSource);
-
-            homeScreen.loadJob(driver, pendingFilePath, appSettings.isGcodePreviewEnabled(), appSettings.isFramingEnabled());
-            if (jobRunner.load(driver, pendingFilePath, homeScreen.getTotalLines()))
-                webServer.setActiveFile(pendingSource, pendingFilePath);
-
-            loadingModal.hide();
-            screenManager.switchToScreen(0);
-            screenManager.redrawAll();
+            openPendingFile(false);
         }
         else if (confirmTarget == ConfirmModalTarget::LanguageRestart)
         {
@@ -229,6 +221,11 @@ void App::begin()
             } 
         });
 
+    confirmModal.setOnQuick([this]() {
+        if (confirmTarget == ConfirmModalTarget::LoadFile)
+            openPendingFile(true);
+    });
+
     confirmModal.setOnCancel([this](){ 
         if (confirmTarget == ConfirmModalTarget::JobRecovery)
             jobRecovery.clear();
@@ -252,7 +249,7 @@ void App::begin()
         int lastSlash = path.lastIndexOf('/');
         String filename = (lastSlash >= 0) ? path.substring(lastSlash + 1) : path;
 
-        confirmModal.show(display, tr(StringId::App_Open_File) + filename + "?"); });
+        confirmModal.showFileOptions(display, tr(StringId::App_Open_File) + filename + "?"); });
     
     screenManager.showInitialScreen(0);
     screenManager.setSdStatus(storageManager.isSdAvailable());
@@ -493,6 +490,53 @@ void App::updateGCodeEngine()
     // CNC priority process (Core 0)
     jobRunner.update();
     framingRunner.update();
+}
+
+void App::openPendingFile(bool quickOpen)
+{
+    IStorageDriver& driver = storageManager.getDriver(pendingSource);
+    bool loaded = false;
+
+    if (quickOpen)
+    {
+        // This path intentionally performs no complete-file scan: no preview,
+        // no framing bounds and no line count delay.
+        loaded = homeScreen.loadJob(driver, pendingFilePath, false, false);
+    }
+    else
+    {
+        loadingModal.show(tr(StringId::App_Loading_File), true);
+        loadingModal.draw(display);
+
+        auto onProgress = [this](uint32_t currentBytes, uint32_t totalBytes) {
+            loadingModal.setProgress(currentBytes, totalBytes);
+            loadingModal.update();
+
+            // The analyzer is synchronous, so poll touch here to keep the
+            // cancel button responsive while a large USB/SD file is scanned.
+            loadingModal.handleTouch(touch.poll());
+            loadingModal.draw(display);
+            yield();
+            return !loadingModal.isCancelled();
+        };
+
+        loaded = homeScreen.loadJob(driver, pendingFilePath,
+                                    appSettings.isGcodePreviewEnabled(),
+                                    appSettings.isFramingEnabled(), onProgress);
+        loadingModal.hide();
+    }
+
+    if (!loaded)
+    {
+        screenManager.redrawAll();
+        return;
+    }
+
+    if (jobRunner.load(driver, pendingFilePath, homeScreen.getTotalLines()))
+        webServer.setActiveFile(pendingSource, pendingFilePath);
+
+    screenManager.switchToScreen(0);
+    screenManager.redrawAll();
 }
 
 void App::redrawAllIncludingModals()

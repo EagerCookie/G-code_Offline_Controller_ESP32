@@ -5,6 +5,7 @@
 static const char* SPANISH[(int)StringId::StringId_Count] = {
     "Abrir: ", "Esto reinicia el controlador.", "Cargando archivo...", "Reiniciando Dispositivo...", 
     "Si", "No", "Consola G-code", "Escribir Comando",
+    "Abrir", "Rapido", "Analizando ", "Cancelando...", "Carga cancelada",
 
     "Inicio", "Archivos", "Manual", "Utilidad", "Ajustes", // Max 8 for sidebar
 
@@ -57,6 +58,7 @@ static const char* SPANISH[(int)StringId::StringId_Count] = {
 static const char* ENGLISH[(int)StringId::StringId_Count] = {
     "Open: ", "This resets the controller.", "Loading file...", "Restarting Device...",
     "Yes", "No", "G-code Console", "Write Command",
+    "Open", "Quick", "Analyzing ", "Cancelling...", "Load cancelled",
 
     "Home", "Files", "Jog", "Tools", "Settings",
 
@@ -109,6 +111,7 @@ static const char* ENGLISH[(int)StringId::StringId_Count] = {
 static const char* ITALIAN[(int)StringId::StringId_Count] = {
     "Apri: ", "Questo ripristina il controller.", "Caricamento file...", "Riavvio dispositivo...",
     "Si", "No", "Console G-code", "Scrivi Comando",
+    "Apri", "Rapido", "Analisi ", "Annullamento...", "Caricamento annullato",
 
     "Home", "File", "Move", "Strumenti", "Impostazioni",
 
@@ -137,8 +140,8 @@ static const char* ITALIAN[(int)StringId::StringId_Count] = {
     "Connessione...", "Connessione a", "Connesso", "Password per: ", "Modalita Punto d'Accesso", "Scansione reti...",
     "Velocita Move", "Velocita Framing", "Anteprima G-code", "Ripristino Lavoro CNC", "Lingua",
     "Velocita Jog (mm/min)", "Velocita Framing (mm/min)",
-    "Altezza Z Sicura", "Calcola Framing", "Sospensione Schermo", "Timeout Sospensione", "Suono Pressione", "Memoria USB"
-    "Memoria SD", "Controller", "Versione Controller", "Versione CNC", "Temperatura Controller",
+    "Altezza Z Sicura", "Calcola Framing", "Sospensione Schermo", "Timeout Sospensione", "Suono Pressione",
+    "Memoria SD", "Controller", "Versione Controller", "Versione CNC", "Temperatura Controller", "Memoria USB",
     "Tempo di Accensione", "RAM Usata / Totale", "Frequenza CPU",
     "Porta Seriale", "Segnale Wi-Fi", "Indirizzo IP", "Indirizzo MAC",
 
@@ -160,6 +163,7 @@ static const char* ITALIAN[(int)StringId::StringId_Count] = {
 static const char* GERMAN[(int)StringId::StringId_Count] = {
     "Oeffnen: ", "Dies setzt die Steuerung zurueck.", "Datei laden...", "Geraet neustarten...",
     "Ja", "Nein", "G-code Konsole", "Befehl schreiben",
+    "Oeffnen", "Schnell", "Analysiere ", "Abbrechen...", "Laden abgebrochen",
 
     "Home", "Dateien", "Manuell", "Werkzeuge", "Einstellu",
 

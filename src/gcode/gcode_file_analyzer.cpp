@@ -63,7 +63,8 @@ namespace
     }
 }
 
-GCodeFileInfo GCodeFileAnalyzer::analyze(IStorageDriver& driver, const String& path, bool collectPreview)
+GCodeFileInfo GCodeFileAnalyzer::analyze(IStorageDriver& driver, const String& path, bool collectPreview,
+                                         const ProgressCallback& onProgress)
 {
     GCodeFileInfo info;
 
@@ -104,12 +105,24 @@ GCodeFileInfo GCodeFileAnalyzer::analyze(IStorageDriver& driver, const String& p
 
             targetIndex++;
         }
+
+        // Yield visual progress and cancellation checks regularly without
+        // redrawing for every G-code line.
+        if (onProgress && (info.totalLines & 0x3F) == 0 &&
+            !onProgress(file->position(), file->size()))
+        {
+            info.cancelled = true;
+            break;
+        }
     }
+
+    if (!info.cancelled && onProgress && !onProgress(file->position(), file->size()))
+        info.cancelled = true;
 
     file->close();
     delete file;
 
-    info.valid = !first;
+    info.valid = !info.cancelled && !first;
     return info;
 }
 

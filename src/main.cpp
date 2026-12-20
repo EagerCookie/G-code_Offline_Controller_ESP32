@@ -18,6 +18,7 @@ void setup()
   app = new App();
 
   app->begin();
+  Serial.print("Initialization complete.");
 }
 
 void loop()

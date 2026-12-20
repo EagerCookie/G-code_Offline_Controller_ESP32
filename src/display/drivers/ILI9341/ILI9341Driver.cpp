@@ -47,6 +47,7 @@ uint16_t ILI9341Driver::height() const
 
 bool ILI9341Driver::calibrateTouch(uint16_t calData[5])
 {
+    ledcWrite(TFT_BACKLIGHT_PIN, 255);
     tft.calibrateTouch(
         calData,
         TFT_MAGENTA,

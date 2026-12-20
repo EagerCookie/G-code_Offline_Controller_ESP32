@@ -6,6 +6,7 @@ bool TouchManager::begin(bool forceCalibration)
 {
     if (forceCalibration || !calibration.load(driver))
     {
+        Serial.println("Touch calibration required.");
         if (!calibration.calibrate(driver))
             return false;
     }

@@ -95,7 +95,7 @@ void AboutContentBuilder::refresh()
     if (usb.isBusy())
     {
         usbBar.setValue(0);
-        usbValue.setText("USB in use during job");
+        usbValue.setText(tr(StringId::Storage_Busy));
     }
     else if (usb.isAvailable() && usb.totalBytes() > 0)
     {
@@ -108,7 +108,7 @@ void AboutContentBuilder::refresh()
     else
     {
         usbBar.setValue(0);
-        usbValue.setText("USB not detected");
+        usbValue.setText(tr(StringId::Storage_Not_Available));
     }
 
     tempValue.setText(String(info.temperatureC, 1) + " C");

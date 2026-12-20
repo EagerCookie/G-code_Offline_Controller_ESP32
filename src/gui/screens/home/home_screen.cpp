@@ -71,7 +71,8 @@ HomeScreen::HomeScreen(GrblController& grblController)
         &playPauseButton, &stopButton, &framingButton};
 }
 
-void HomeScreen::loadJob(IStorageDriver& driver, const String& path, bool previewEnabled, bool framingEnabled)
+bool HomeScreen::loadJob(IStorageDriver& driver, const String& path, bool previewEnabled, bool framingEnabled,
+                         const GCodeFileAnalyzer::ProgressCallback& onProgress)
 {
     int lastSlash = path.lastIndexOf('/');
     String filename = (lastSlash >= 0) ? path.substring(lastSlash + 1) : path;
@@ -81,13 +82,20 @@ void HomeScreen::loadJob(IStorageDriver& driver, const String& path, bool previe
 
     if (framingEnabled)
     {
-        GCodeFileInfo info = GCodeFileAnalyzer::analyze(driver, path, previewEnabled);
+        GCodeFileInfo info = GCodeFileAnalyzer::analyze(driver, path, previewEnabled, onProgress);
+
+        if (info.cancelled)
+        {
+            jobFilename.setText(tr(StringId::App_LoadCancelled));
+            projectBoundsValid = false;
+            return false;
+        }
 
         if (!info.valid)
         {
-            jobFilename.setText("Archivo invalido");
+            jobFilename.setText(tr(StringId::Files_Invalid));
             projectBoundsValid = false;
-            return;
+            return false;
         }
 
         jobFilename.setText(filename);
@@ -129,6 +137,7 @@ void HomeScreen::loadJob(IStorageDriver& driver, const String& path, bool previe
     jobProgress.setValue(0);
     jobProgressText.setText(totalLines ? "0 / " + String(totalLines) : "0 / ?");
     jobProgressPercentage.setText(totalLines ? "0%" : "--");
+    return true;
 }
 void HomeScreen::setOnPlayPause(ActionCallback callback) { onPlayPause = callback; }
 void HomeScreen::setOnFraming(ActionCallback callback) { onFraming = callback; }
@@ -143,6 +152,17 @@ String HomeScreen::getFilename() const { return jobFilename.getText(); }
 
 uint32_t HomeScreen::getTotalLines() const { return totalLines; }
 
+void HomeScreen::clearJobInfo()
+{
+        jobFilename.setText(tr(StringId::Home_NoFile));
+        totalLines = 0;
+        currentLine = 0;
+        projectBoundsValid = false;
+        gcodePreview.clearPath();
+        jobProgress.setValue(0);
+        jobProgressText.setText("0 / ?");
+        jobProgressPercentage.setText("--");
+}
 namespace
 {
     String formatElapsed(unsigned long totalSeconds)

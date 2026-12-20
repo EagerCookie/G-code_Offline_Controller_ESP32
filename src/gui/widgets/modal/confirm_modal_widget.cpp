@@ -23,6 +23,7 @@ ConfirmModalWidget::ConfirmModalWidget(const Rect& screenBounds)
       panel(Rect{0, 0, DIALOG_WIDTH, MIN_DIALOG_HEIGHT}, Theme::Panel, 10),
       messageArea(Rect{0, 0, DIALOG_WIDTH - 20, 40}, Theme::Text, 2, Theme::Panel),
       yesButton(Rect{0, 0, 80, 28}, tr(StringId::App_Yes)),
+      quickButton(Rect{0, 0, 68, 28}, tr(StringId::App_Quick)),
       noButton(Rect{0, 0, 80, 28}, tr(StringId::App_No))
 {
     yesButton.setOnPress([this]() {
@@ -34,13 +35,22 @@ ConfirmModalWidget::ConfirmModalWidget(const Rect& screenBounds)
         visible = false;
         if (onCancel) onCancel();
     });
+
+    quickButton.setOnPress([this]() {
+        visible = false;
+        if (onQuick) onQuick();
+    });
 }
 
 void ConfirmModalWidget::setOnConfirm(ConfirmCallback callback) { onConfirm = callback; }
 void ConfirmModalWidget::setOnCancel(ConfirmCallback callback) { onCancel = callback; }
+void ConfirmModalWidget::setOnQuick(ConfirmCallback callback) { onQuick = callback; }
 
 void ConfirmModalWidget::show(DisplayManager& display, const String& message)
 {
+    hasQuickOption = false;
+    yesButton.setText(tr(StringId::App_Yes));
+    noButton.setText(tr(StringId::App_No));
     // 1. Mide cuanto texto envuelto necesita, con el ancho fijo del dialogo
     int16_t textAreaWidth = DIALOG_WIDTH - 20;
     messageArea.setBounds(Rect{0, 0, textAreaWidth, 1000}); // alto temporal grande solo para medir
@@ -78,6 +88,47 @@ void ConfirmModalWidget::show(DisplayManager& display, const String& message)
     noButton.invalidate();
 }
 
+void ConfirmModalWidget::showFileOptions(DisplayManager& display, const String& message)
+{
+    hasQuickOption = true;
+    yesButton.setText(tr(StringId::App_Open));
+    quickButton.setText(tr(StringId::App_Quick));
+    noButton.setText(tr(StringId::Modal_Cancel));
+
+    constexpr int16_t buttonAreaHeight = 44;
+    int16_t textAreaWidth = DIALOG_WIDTH - 20;
+    messageArea.setBounds(Rect{0, 0, textAreaWidth, 1000});
+    messageArea.setText(message);
+    int16_t contentHeight = messageArea.measure(display);
+    int16_t availableTextHeight = min(contentHeight, (int16_t)(MAX_DIALOG_HEIGHT - buttonAreaHeight - TEXT_PADDING_TOP));
+    int16_t dialogHeight = max(MIN_DIALOG_HEIGHT, (int16_t)(TEXT_PADDING_TOP + availableTextHeight + buttonAreaHeight));
+    dialogHeight = min(dialogHeight, MAX_DIALOG_HEIGHT);
+
+    Rect dialog = centeredRect(screenBounds, DIALOG_WIDTH, dialogHeight);
+    panel.setBounds(dialog);
+    messageArea.setBounds(Rect{
+        (int16_t)(dialog.x + 10), (int16_t)(dialog.y + TEXT_PADDING_TOP), textAreaWidth,
+        (int16_t)(dialogHeight - TEXT_PADDING_TOP - buttonAreaHeight)});
+    messageArea.setText(message);
+
+    constexpr int16_t buttonWidth = 68;
+    constexpr int16_t buttonGap = 8;
+    int16_t buttonsWidth = buttonWidth * 3 + buttonGap * 2;
+    int16_t buttonX = dialog.x + (dialog.width - buttonsWidth) / 2;
+    int16_t buttonY = dialog.y + dialogHeight - 34;
+    yesButton.setBounds(Rect{buttonX, buttonY, buttonWidth, 28});
+    quickButton.setBounds(Rect{(int16_t)(buttonX + buttonWidth + buttonGap), buttonY, buttonWidth, 28});
+    noButton.setBounds(Rect{(int16_t)(buttonX + (buttonWidth + buttonGap) * 2), buttonY, buttonWidth, 28});
+
+    visible = true;
+    dirty = true;
+    panel.invalidate();
+    messageArea.invalidate();
+    yesButton.invalidate();
+    quickButton.invalidate();
+    noButton.invalidate();
+}
+
 void ConfirmModalWidget::hide() { visible = false; }
 bool ConfirmModalWidget::isVisible() const { return visible; }
 
@@ -94,12 +145,15 @@ void ConfirmModalWidget::draw(DisplayManager& display)
         panel.invalidate();
         messageArea.invalidate();
         yesButton.invalidate();
+        quickButton.invalidate();
         noButton.invalidate();
     }
 
     panel.draw(display);
     messageArea.draw(display);
     yesButton.draw(display);
+    if (hasQuickOption)
+        quickButton.draw(display);
     noButton.draw(display);
 }
 
@@ -110,6 +164,8 @@ bool ConfirmModalWidget::handleTouch(const TouchEvent& event)
 
     messageArea.handleTouch(event);
     yesButton.handleTouch(event);
+    if (hasQuickOption)
+        quickButton.handleTouch(event);
     noButton.handleTouch(event);
 
     return true;

@@ -80,5 +80,6 @@ private:
     GcodeConsoleModalWidget gcodeConsole;
 
     bool laserModeSynced = false;
+    void openPendingFile(bool quickOpen);
     void redrawAllIncludingModals();
 };

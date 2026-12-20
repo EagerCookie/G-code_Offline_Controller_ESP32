@@ -105,9 +105,14 @@ void GCodeJobRunner::resume()
 
 void GCodeJobRunner::stop()
 {
-    if (state != JobState::Running && state != JobState::Paused) return;
+    if (state != JobState::Running && state != JobState::Paused &&
+        state != JobState::Loaded && state != JobState::Error)
+        return;
 
-    grbl.softReset();
+    // A loaded job already owns an open USB file even before Play is pressed.
+    // Closing it here releases the CH376S so Files can enumerate USB again.
+    if (state == JobState::Running || state == JobState::Paused)
+        grbl.softReset();
     closeFile();
 
     state = JobState::Idle;

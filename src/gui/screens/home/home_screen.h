@@ -23,7 +23,8 @@ class HomeScreen : public IScreen
 {
 public:
     HomeScreen(GrblController& grblController);
-    void loadJob(IStorageDriver& driver, const String& path, bool previewEnabled, bool framingEnabled);
+    bool loadJob(IStorageDriver& driver, const String& path, bool previewEnabled, bool framingEnabled,
+                 const GCodeFileAnalyzer::ProgressCallback& onProgress = {});
     using ActionCallback = std::function<void()>;
 
     void setOnPlayPause(ActionCallback callback);
@@ -38,6 +39,7 @@ public:
 
     uint32_t getTotalLines() const;
     bool hasValidProjectBounds() const;
+    void clearJobInfo();
 
     void updateMachineState(JobState jobState, const GrblStatus &status, uint32_t currentLine, uint32_t totalLinesParam, unsigned long elapsedSeconds, size_t filePosition, size_t fileSize);
 
