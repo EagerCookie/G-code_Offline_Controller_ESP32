@@ -152,6 +152,7 @@ const char TASK_MANAGER_PAGE[] PROGMEM = R"rawliteral(
             border: 1px solid var(--border);
             border-radius: var(--radius-card);
             overflow: hidden;
+            flex-shrink: 0;
             box-shadow: var(--shadow);
         }
 
@@ -443,6 +444,44 @@ const char TASK_MANAGER_PAGE[] PROGMEM = R"rawliteral(
             </div>
         </div>
 
+        <!-- OTA Firmware Update Panel -->
+        <div class="panel">
+            <div class="panel-header">
+                <span>Wi-Fi Firmware Update</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div class="panel-body" style="display:flex; flex-direction:column; gap:10px;">
+                <div id="ota-safety-status" style="font-size:0.75rem; font-family:monospace; color:var(--text-muted);">Checking machine state...</div>
+                <div id="ota-reset-pin" style="font-size:0.72rem; font-family:monospace; color:var(--text-muted);"></div>
+                <select id="ota-target" style="background:var(--bg-surface); color:var(--text-main); border:1px solid var(--border); border-radius:var(--radius-btn); padding:6px 8px; font-size:0.75rem;">
+                    <option value="flash">Firmware (firmware.bin)</option>
+                    <option value="spiffs">Filesystem (spiffs.bin)</option>
+                </select>
+                <input type="file" id="ota-file" accept=".bin" style="font-size:0.75rem; color:var(--text-main);">
+                <button id="ota-btn" onclick="uploadOtaFirmware()" style="background:var(--accent-dim); color:var(--accent); border:1px solid rgba(243,176,80,0.4); border-radius:var(--radius-btn); padding:8px 12px; font-weight:700; cursor:pointer;">Upload Firmware (.bin)</button>
+                <div class="meter-bg"><div id="ota-bar" class="meter-fill" style="width:0%;"></div></div>
+                <div id="ota-msg" style="font-size:0.75rem; font-family:monospace; color:var(--text-muted); min-height:1em;">Ready</div>
+            </div>
+        </div>
+
+        <!-- WS2812 Status LED Panel -->
+        <div class="panel">
+            <div class="panel-header">
+                <span>WS2812 Status LED</span>
+                <span id="sys-led-pct" style="font-family:monospace; color:var(--accent);">25%</span>
+            </div>
+            <div class="panel-body" style="display:flex; flex-direction:column; gap:10px;">
+                <select id="sys-led-mode" onchange="saveSysLed()" style="background:var(--bg-surface); color:var(--text-main); border:1px solid var(--border); border-radius:var(--radius-btn); padding:6px 8px; font-size:0.75rem;">
+                    <option value="0">Off</option>
+                    <option value="1">Smart (Panel + Progress)</option>
+                    <option value="2">4 Subsystems (GRBL/WiFi/SD/Tool)</option>
+                    <option value="3">Unified Beacon</option>
+                    <option value="4">Work Light</option>
+                </select>
+                <input type="range" id="sys-led-bright" min="0" max="100" value="25" oninput="document.getElementById('sys-led-pct').textContent=this.value+'%'" onchange="saveSysLed()" style="width:100%; accent-color:var(--accent); cursor:pointer;">
+            </div>
+        </div>
+
     </div>
 
     <!-- Main Panel: FreeRTOS Task Scheduler -->
@@ -609,8 +648,112 @@ const char TASK_MANAGER_PAGE[] PROGMEM = R"rawliteral(
         }
     }
 
+    let otaUploading = false;
+
+    async function fetchOtaStatus() {
+        if (otaUploading) return;
+        try {
+            const res = await fetch('/api/ota/status');
+            const st = await res.json();
+            const el = document.getElementById('ota-safety-status');
+            const btn = document.getElementById('ota-btn');
+            el.textContent = st.reason;
+            el.style.color = st.allowed ? 'var(--success)' : 'var(--danger)';
+            const pinEl = document.getElementById('ota-reset-pin');
+            if (pinEl && typeof st.resetPin === 'number') {
+                const lvl = st.resetLow ? 'LOW (Reset active)' : 'HIGH (Machine ready)';
+                const mode = st.resetEnforced ? 'enforced' : 'monitor only';
+                pinEl.textContent = 'GPIO ' + st.resetPin + ': ' + lvl + ' [' + mode + ']';
+                pinEl.style.color = st.resetLow ? 'var(--success)' : 'var(--warning)';
+            }
+            btn.disabled = !st.allowed;
+            btn.style.opacity = st.allowed ? '1' : '0.5';
+        } catch (e) {}
+    }
+
+    function uploadOtaFirmware() {
+        const input = document.getElementById('ota-file');
+        const target = document.getElementById('ota-target').value;
+        const msg = document.getElementById('ota-msg');
+        const bar = document.getElementById('ota-bar');
+        const btn = document.getElementById('ota-btn');
+        if (!input.files || !input.files.length) {
+            msg.style.color = 'var(--warning)';
+            msg.textContent = 'Select a .bin file first';
+            return;
+        }
+        const file = input.files[0];
+        if (!confirm('Flash ' + file.name + ' (' + target + ') over Wi-Fi? Ensure spindle and steppers are stopped.')) return;
+
+        otaUploading = true;
+        btn.disabled = true;
+        bar.style.width = '0%';
+        msg.style.color = 'var(--accent)';
+        msg.textContent = 'Uploading 0%...';
+
+        const xhr = new XMLHttpRequest();
+        const otaEndpoint = (target === 'spiffs') ? '/api/ota/spiffs' : '/api/ota';
+        xhr.open('POST', otaEndpoint + '?target=' + encodeURIComponent(target) + '&name=' + encodeURIComponent(file.name), true);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) {
+                const pct = Math.round((e.loaded / e.total) * 100);
+                bar.style.width = pct + '%';
+                msg.textContent = pct < 100 ? ('Uploading: ' + pct + '%') : 'Flashing & verifying...';
+            }
+        };
+        xhr.onload = () => {
+            otaUploading = false;
+            btn.disabled = false;
+            if (xhr.status === 200) {
+                bar.style.width = '100%';
+                msg.style.color = 'var(--success)';
+                msg.textContent = xhr.responseText;
+            } else {
+                msg.style.color = 'var(--danger)';
+                msg.textContent = 'Error (' + xhr.status + '): ' + xhr.responseText;
+            }
+        };
+        xhr.onerror = () => {
+            otaUploading = false;
+            btn.disabled = false;
+            msg.style.color = 'var(--danger)';
+            msg.textContent = 'Connection error during OTA';
+        };
+        xhr.send(file);
+    }
+
+    async function fetchLedSettings() {
+        try {
+            const res = await fetch('/api/led');
+            if (!res.ok) return;
+            const d = await res.json();
+            const sel = document.getElementById('sys-led-mode');
+            const rng = document.getElementById('sys-led-bright');
+            const pct = document.getElementById('sys-led-pct');
+            if (sel && document.activeElement !== sel) sel.value = String(d.mode);
+            if (rng && document.activeElement !== rng) {
+                rng.value = d.brightness;
+                if (pct) pct.textContent = d.brightness + '%';
+            }
+        } catch (e) {}
+    }
+
+    async function saveSysLed() {
+        const mode = document.getElementById('sys-led-mode').value;
+        const bright = document.getElementById('sys-led-bright').value;
+        await fetch('/api/led', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'mode=' + encodeURIComponent(mode) + '&brightness=' + encodeURIComponent(bright)
+        });
+    }
+
     fetchSystemStats();
-    setInterval(fetchSystemStats, 2000);
+    fetchOtaStatus();
+    fetchLedSettings();
+    setInterval(() => { if (!otaUploading) fetchSystemStats(); }, 2000);
+    setInterval(() => { if (!otaUploading) fetchOtaStatus(); }, 2000);
 </script>
 </body>
 </html>

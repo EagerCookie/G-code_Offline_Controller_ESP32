@@ -11,7 +11,7 @@ enum class StringId
 
     // Jog
     Jog_XUp, Jog_XDown, Jog_YUp, Jog_YDown, Jog_ZUp, Jog_ZDown,
-    Jog_StepLabel, Jog_Home, Jog_SetX0, Jog_SetY0, Jog_SetZ0, Jog_ProbeZ, Jog_Unlock,
+    Jog_StepLabel, Jog_Home, Jog_SetX0, Jog_SetY0, Jog_SetZ0, Jog_ProbeZ, Jog_Unlock, Jog_Reset, Jog_GoXY0,
 
     // Home
     Home_Title, Home_InProgress, Home_NoFile, Home_Running, Home_Paused, Home_Completed, Home_Error, Home_Ready,
@@ -37,7 +37,7 @@ enum class StringId
     Settings_Connecting, Settings_Connecting_To, Settings_Connected, Settings_Password, Settings_AccessPointMode, Settings_Scanning,
     Settings_JogSpeed, Settings_FramingSpeed, Settings_GcodePreview, Settings_JobRecovery, Settings_Language,
     Settings_Modal_JogSpeed, Settings_Modal_FramingSpeed,
-    Settings_SafeZ, Settings_Framing, Settings_ScreenSleep, Settings_ScreenSleepMinutes, Settings_Buzzer,
+    Settings_SafeZ, Settings_Framing, Settings_ScreenSleep, Settings_ScreenSleepMinutes, Settings_Buzzer, Settings_Restart, Settings_LedBrightness, Settings_LedMenu, Settings_LedMode,
     // About device
     Settings_SD, Settings_NameDevice, Settings_VersionDevice, Settings_VersionCNC, Settings_Temperature, Settings_USB,
     Settings_TimeOn, Settings_RAM, Settings_FrequencyCPU,

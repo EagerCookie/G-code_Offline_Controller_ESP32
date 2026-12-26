@@ -15,12 +15,15 @@ HomeScreen::HomeScreen(GrblController& grblController)
       elapsedTimeLabel(Rect{CONTENT_X + 15, 168, 90, 14}, "00:00:00", Theme::TextSecondary, 1, Theme::Panel, false),
 
       xyzPanel(Rect{CONTENT_X + 170, 62, 80, 136}, Theme::Panel, 10),
-      labelX(Rect{CONTENT_X + 178, 68, 30, 14}, tr(StringId::Coords_X), Theme::TextSecondary, 1, Theme::Panel, false),
+      labelX(Rect{CONTENT_X + 178, 68, 14, 14}, "x", Theme::TextSecondary, 1, Theme::Panel, false),
       valueX(Rect{CONTENT_X + 178, 80, 64, 16}, "0.000", Theme::Text, 2, Theme::Panel, false),
-      labelY(Rect{CONTENT_X + 178, 100, 30, 14}, tr(StringId::Coords_Y), Theme::TextSecondary, 1, Theme::Panel, false),
+      secX(Rect{CONTENT_X + 192, 68, 56, 12}, "M:0.0", Theme::TextSecondary, 1, Theme::Panel, false),
+      labelY(Rect{CONTENT_X + 178, 100, 14, 14}, "y", Theme::TextSecondary, 1, Theme::Panel, false),
       valueY(Rect{CONTENT_X + 178, 112, 64, 16}, "0.000", Theme::Text, 2, Theme::Panel, false),
-      labelZ(Rect{CONTENT_X + 178, 132, 30, 14}, tr(StringId::Coords_Z), Theme::TextSecondary, 1, Theme::Panel, false),
+      secY(Rect{CONTENT_X + 192, 100, 56, 12}, "M:0.0", Theme::TextSecondary, 1, Theme::Panel, false),
+      labelZ(Rect{CONTENT_X + 178, 132, 14, 14}, "z", Theme::TextSecondary, 1, Theme::Panel, false),
       valueZ(Rect{CONTENT_X + 178, 144, 64, 16}, "0.000", Theme::Text, 2, Theme::Panel, false),
+      secZ(Rect{CONTENT_X + 192, 132, 56, 12}, "M:0.0", Theme::TextSecondary, 1, Theme::Panel, false),
       labelS(Rect{CONTENT_X + 178, 164, 30, 14}, tr(StringId::Home_Speed), Theme::TextSecondary, 1, Theme::Panel, false),
       valueS(Rect{CONTENT_X + 178, 176, 64, 16}, "0", Theme::Text, 2, Theme::Panel, false),
 
@@ -66,7 +69,7 @@ HomeScreen::HomeScreen(GrblController& grblController)
         &jobCaption, &jobFilename, &jobProgressPercentage,
         &gcodePreview,
         &jobProgress, &jobProgressText,
-        &labelX, &valueX, &labelY, &valueY, &labelZ, &valueZ, &labelS, &valueS, &elapsedTimeLabel,
+        &labelX, &valueX, &secX, &labelY, &valueY, &secY, &labelZ, &valueZ, &secZ, &labelS, &valueS, &elapsedTimeLabel,
         &powerLabel, &powerBar,
         &playPauseButton, &stopButton, &framingButton};
 }
@@ -106,8 +109,8 @@ void HomeScreen::loadJob(IStorageDriver& driver, const String& path, bool previe
 
             // The analyzer sampled these points while calculating the bounds,
             // avoiding a second complete read of the storage medium.
-            for (uint16_t i = 0; i < info.previewPointCount; ++i)
-                gcodePreview.addPoint(info.previewPoints[i].x, info.previewPoints[i].y);
+            for (const auto& pt : info.previewPoints)
+                gcodePreview.addPoint(pt.x, pt.y);
         }
     }
     else
@@ -157,11 +160,57 @@ namespace
     }
 }
 
-void HomeScreen::updateMachineState(JobState jobState, const GrblStatus &status, uint32_t currentLine, uint32_t totalLinesParam, unsigned long elapsedSeconds, size_t filePosition, size_t fileSize)
+bool HomeScreen::handleTouch(const TouchEvent& event)
 {
-    valueX.setText(String(status.x, 3));
-    valueY.setText(String(status.y, 3));
-    valueZ.setText(String(status.z, 3));
+    if (IScreen::handleTouch(event))
+        return true;
+
+    if (event.type == TouchType::Pressed && xyzPanel.getBounds().contains(event.point.x, event.point.y))
+    {
+        showMachinePrimary = !showMachinePrimary;
+        refreshCoordLabels();
+        return true;
+    }
+
+    return false;
+}
+
+void HomeScreen::refreshCoordLabels()
+{
+    if (showMachinePrimary)
+    {
+        labelX.setText("X"); labelX.setColor(Theme::Progress);
+        labelY.setText("Y"); labelY.setColor(Theme::Progress);
+        labelZ.setText("Z"); labelZ.setColor(Theme::Progress);
+
+        valueX.setText(String(lastStatus.mx, 3));
+        valueY.setText(String(lastStatus.my, 3));
+        valueZ.setText(String(lastStatus.mz, 3));
+
+        secX.setText("w:" + String(lastStatus.x, 1));
+        secY.setText("w:" + String(lastStatus.y, 1));
+        secZ.setText("w:" + String(lastStatus.z, 1));
+    }
+    else
+    {
+        labelX.setText("x"); labelX.setColor(Theme::TextSecondary);
+        labelY.setText("y"); labelY.setColor(Theme::TextSecondary);
+        labelZ.setText("z"); labelZ.setColor(Theme::TextSecondary);
+
+        valueX.setText(String(lastStatus.x, 3));
+        valueY.setText(String(lastStatus.y, 3));
+        valueZ.setText(String(lastStatus.z, 3));
+
+        secX.setText("M:" + String(lastStatus.mx, 1));
+        secY.setText("M:" + String(lastStatus.my, 1));
+        secZ.setText("M:" + String(lastStatus.mz, 1));
+    }
+}
+
+void HomeScreen::updateMachineState(JobState jobState, const GrblStatus &status, uint32_t currentLine, uint32_t totalLinesParam, unsigned long elapsedSeconds, size_t filePosition, size_t fileSize, bool framingRunning, bool framingPaused)
+{
+    lastStatus = status;
+    refreshCoordLabels();
     valueS.setText(String((int)status.feedRate));
     elapsedTimeLabel.setText(formatElapsed(elapsedSeconds));
 
@@ -200,6 +249,28 @@ void HomeScreen::updateMachineState(JobState jobState, const GrblStatus &status,
         stateColor = Theme::TextSecondary;
         playPauseButton.setIcon(Icons::Play);
         break;
+    }
+
+    if (framingRunning && jobState != JobState::Running && jobState != JobState::Paused)
+    {
+        if (framingPaused)
+        {
+            stateText = tr(StringId::Home_Paused);
+            stateColor = Theme::Warning;
+            playPauseButton.setIcon(Icons::Play);
+        }
+        else
+        {
+            stateText = "FRAMING";
+            stateColor = Theme::Progress;
+            playPauseButton.setIcon(Icons::Pause);
+        }
+    }
+
+    if (grbl.getConnectionState() == GrblConnectionState::Connected && status.state == GrblState::Alarm)
+    {
+        stateText = grblStateToString(GrblState::Alarm);
+        stateColor = Theme::Error;
     }
 
     statusBadge.setText(stateText);

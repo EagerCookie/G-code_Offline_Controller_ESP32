@@ -1,6 +1,8 @@
 #pragma once
 
 #include <SD.h>
+#include <TFT_eSPI.h>
+#include <driver/gpio.h>
 #include "istorage_driver.h"
 
 class SdStorageFile : public IStorageFile
@@ -28,7 +30,9 @@ public:
 
     bool begin() override
     {
-        available = SD.begin(csPin, SPI, 4000000);
+        SPIClass &spi = TFT_eSPI::getSPIinstance();
+        gpio_pullup_en((gpio_num_t)TFT_MISO);
+        available = SD.begin(csPin, spi, 1000000);
         return available;
     }
 
@@ -60,7 +64,7 @@ public:
         else
         {
             SD.end();
-            available = SD.begin(csPin, SPI, 4000000);
+            available = SD.begin(csPin, TFT_eSPI::getSPIinstance(), 1000000);
             return available;
         }
     }

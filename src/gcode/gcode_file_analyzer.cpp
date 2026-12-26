@@ -46,26 +46,29 @@ namespace
     void addPreviewPoint(GCodeFileInfo& info, const GCodePosition& point,
                          uint32_t targetIndex, uint16_t& sampleStride)
     {
-        if (info.previewPointCount == GCodeFileInfo::MAX_PREVIEW_POINTS)
+        if (info.previewPoints.size() >= GCodeFileInfo::MAX_PREVIEW_POINTS)
         {
             // Retain every other point and double the sampling interval. This
             // keeps representative points in drawing order without a second
             // pass through the G-code file.
-            for (uint16_t i = 0; i < GCodeFileInfo::MAX_PREVIEW_POINTS / 2; ++i)
+            const size_t half = info.previewPoints.size() / 2;
+            for (size_t i = 0; i < half; ++i)
                 info.previewPoints[i] = info.previewPoints[i * 2];
 
-            info.previewPointCount /= 2;
+            info.previewPoints.resize(half);
             sampleStride *= 2;
         }
 
         if ((targetIndex % sampleStride) == 0)
-            info.previewPoints[info.previewPointCount++] = point;
+            info.previewPoints.push_back(point);
     }
 }
 
 GCodeFileInfo GCodeFileAnalyzer::analyze(IStorageDriver& driver, const String& path, bool collectPreview)
 {
     GCodeFileInfo info;
+    if (collectPreview)
+        info.previewPoints.reserve(GCodeFileInfo::MAX_PREVIEW_POINTS);
 
     IStorageFile* file = driver.openRead(path);
     if (!file || !file->isValid())
@@ -82,6 +85,8 @@ GCodeFileInfo GCodeFileAnalyzer::analyze(IStorageDriver& driver, const String& p
     {
         GCodeCommand command = parser.parseLine(line);
         info.totalLines++;
+        if ((info.totalLines & 0xFF) == 0)
+            yield();
 
         if (command.hasTarget)
         {

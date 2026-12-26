@@ -5,6 +5,7 @@
 #include "../widgets/icon_button/icon_button_widget.h"
 #include "../icons.h"
 #include "../theme.h"
+#include "../../machine/grbl_controller.h"
 #include <functional>
 class HeaderWidget
 {
@@ -17,10 +18,12 @@ public:
     void setSdStatus(bool ready);
     void setWifiStatus(bool connected);
     void setMachineStatus(bool connected);
+    void setGrblState(GrblState state, bool connected);
     void setUsbStatus(bool connected);
     void invalidate()
     {
         titleLabel.invalidate();
+        grblStateBadge.invalidate();
         sdIcon.invalidate();
         usbIcon.invalidate();
         wifiIcon.invalidate();
@@ -32,6 +35,7 @@ public:
     bool handleTouch(const TouchEvent& event);
 private:
     LabelWidget titleLabel;
+    LabelWidget grblStateBadge;
     IconWidget sdIcon;
     IconWidget wifiIcon;
     IconWidget machineIcon;

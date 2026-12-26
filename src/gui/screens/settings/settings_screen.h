@@ -27,7 +27,8 @@ enum class SettingsPage
     About,
     Wifi,
     Machine,
-    Control
+    Control,
+    Led
 };
 
 enum class NumericPadTarget
@@ -36,13 +37,15 @@ enum class NumericPadTarget
     JogFeed,
     FramingFeed,
     SafeZ,
-    ScreenSleepMinutes
+    ScreenSleepMinutes,
+    LedBrightness
 };
 
 enum class EnumPickerTarget
 {
     GrblSetting,
-    Language
+    Language,
+    LedMode
 };
 
 class SettingsScreen : public IScreen
@@ -72,8 +75,17 @@ public:
     using BoolChangeCallback = std::function<void(bool)>;
     void setOnBuzzerChanged(BoolChangeCallback callback);
 
+    using BrightnessChangeCallback = std::function<void(uint8_t)>;
+    void setOnLedBrightnessChanged(BrightnessChangeCallback callback);
+
+    using LedModeChangeCallback = std::function<void(LedMode)>;
+    void setOnLedModeChanged(LedModeChangeCallback callback);
+
     using LanguageChangeCallback = std::function<void()>;
     void setOnLanguageChanged(LanguageChangeCallback callback);
+
+    using RestartCallback = std::function<void()>;
+    void setOnRestartRequested(RestartCallback callback);
 
     void requestModalsRedraw()
     {
@@ -85,6 +97,9 @@ public:
 private:
     LanguageChangeCallback onLanguageChanged;
     BoolChangeCallback onBuzzerChanged;
+    BrightnessChangeCallback onLedBrightnessChanged;
+    LedModeChangeCallback onLedModeChanged;
+    RestartCallback onRestartRequested;
     SettingsPage currentPage = SettingsPage::Menu;
     bool needsClear = false;
 
@@ -93,6 +108,7 @@ private:
     MenuRowWidget wifiRow;
     MenuRowWidget machineRow;
     MenuRowWidget controlRow;
+    MenuRowWidget ledRow;
 
     // About the device
     IconButtonWidget aboutBackButton;
@@ -130,12 +146,22 @@ private:
     MenuRowWidget screenSleepMinutesRow;
     LabelWidget buzzerLabel;
     ToggleWidget buzzerToggle;
+    MenuRowWidget ledBrightnessRow;
+    MenuRowWidget restartRow;
+
+    // WS2812 LED page
+    IconButtonWidget ledBackButton;
+    LabelWidget ledTitleLabel;
+    MenuRowWidget ledModeRow;
+    LabelWidget ledInfoLine1;
+    LabelWidget ledInfoLine2;
 
     std::vector<Widget *> menuWidgets;
     std::vector<Widget *> aboutWidgets;
     std::vector<Widget *> wifiWidgets;
     std::vector<Widget *> machineWidgets;
     std::vector<Widget *> controlWidgets;
+    std::vector<Widget *> ledWidgets;
 
     void switchToPage(SettingsPage page);
     void refreshNetworkList();

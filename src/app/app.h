@@ -25,6 +25,7 @@
 #include "../gui/core/screen_sleep_manager.h"
 #include "../gui/core/backlight_fader.h"
 #include "../app/buzzer_manager.h"
+#include "../app/status_led_manager.h"
 #include "../network/web_server_manager.h"
 #include "../storage/storage_manager.h"
 #include "splash_screen.h"
@@ -56,6 +57,7 @@ private:
     FramingRunner framingRunner;
     ILI9341Driver displayDriver;
     BuzzerManager buzzer;
+    StatusLedManager statusLed;
 
     DisplayManager display;
     TouchManager touch;
@@ -80,5 +82,9 @@ private:
     GcodeConsoleModalWidget gcodeConsole;
 
     bool laserModeSynced = false;
+    String ledPreviewScenario = "live";
+    uint8_t ledPreviewPercent = 65;
+    unsigned long ledPreviewUntil = 0;
+    bool startFraming(String& errorReason);
     void redrawAllIncludingModals();
 };

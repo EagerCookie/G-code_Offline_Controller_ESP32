@@ -104,42 +104,58 @@ GCodeCommand GCodeParser::parseLine(const String& rawLine)
 
     float value;
 
-    if (hasWord(words, count, 'G', value))
+    bool nonWorkMove = false;
+
+    for (uint8_t i = 0; i < count; i++)
     {
-        switch ((uint8_t)value)
+        if (words[i].letter == 'G')
         {
-            case 0: state.lastMotion = GCodeMotionType::Rapid; break;
-            case 1: state.lastMotion = GCodeMotionType::Linear; break;
-            case 2: state.lastMotion = GCodeMotionType::ArcCW; break;
-            case 3: state.lastMotion = GCodeMotionType::ArcCCW; break;
-            case 17: state.plane = 17; break;
-            case 18: state.plane = 18; break;
-            case 19: state.plane = 19; break;
-            case 20: state.metric = false; break;
-            case 21: state.metric = true; break;
-            case 54: case 55: case 56: case 57: case 58: case 59:
-                state.coordSystem = (uint8_t)value; break;
-            case 90: state.absoluteMode = true; break;
-            case 91: state.absoluteMode = false; break;
-            default: break;
+            float val = words[i].value;
+            int g = (int)roundf(val);
+            if (fabsf(val - (float)g) > 0.05f)
+                continue;
+
+            switch (g)
+            {
+                case 0: state.lastMotion = GCodeMotionType::Rapid; break;
+                case 1: state.lastMotion = GCodeMotionType::Linear; break;
+                case 2: state.lastMotion = GCodeMotionType::ArcCW; break;
+                case 3: state.lastMotion = GCodeMotionType::ArcCCW; break;
+                case 17: state.plane = 17; break;
+                case 18: state.plane = 18; break;
+                case 19: state.plane = 19; break;
+                case 20: state.metric = false; break;
+                case 21: state.metric = true; break;
+                case 28:
+                case 30:
+                case 53:
+                    nonWorkMove = true;
+                    break;
+                case 54: case 55: case 56: case 57: case 58: case 59:
+                    state.coordSystem = (uint8_t)g;
+                    break;
+                case 90: state.absoluteMode = true; break;
+                case 91: state.absoluteMode = false; break;
+                default: break;
+            }
         }
-    }
-
-    if (hasWord(words, count, 'T', value))
-        state.toolNumber = (uint8_t)value;
-
-    if (hasWord(words, count, 'M', value))
-    {
-        switch ((uint8_t)value)
+        else if (words[i].letter == 'M')
         {
-            case 3: state.spindle = SpindleState::ClockwiseOn; break;
-            case 4: state.spindle = SpindleState::CounterClockwiseOn; break;
-            case 5: state.spindle = SpindleState::Off; break;
-            case 2:
-            case 30:
-                command.isProgramEnd = true;
-                break;
-            default: break;
+            switch ((int)roundf(words[i].value))
+            {
+                case 3: state.spindle = SpindleState::ClockwiseOn; break;
+                case 4: state.spindle = SpindleState::CounterClockwiseOn; break;
+                case 5: state.spindle = SpindleState::Off; break;
+                case 2:
+                case 30:
+                    command.isProgramEnd = true;
+                    break;
+                default: break;
+            }
+        }
+        else if (words[i].letter == 'T')
+        {
+            state.toolNumber = (uint8_t)words[i].value;
         }
     }
 
@@ -154,7 +170,7 @@ GCodeCommand GCodeParser::parseLine(const String& rawLine)
     bool hasY = hasWord(words, count, 'Y', y);
     bool hasZ = hasWord(words, count, 'Z', z);
 
-    if (hasX || hasY || hasZ)
+    if (!nonWorkMove && (hasX || hasY || hasZ))
     {
         GCodePosition target = state.position;
 

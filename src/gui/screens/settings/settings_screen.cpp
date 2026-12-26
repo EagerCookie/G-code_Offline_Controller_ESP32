@@ -9,12 +9,16 @@ static constexpr int16_t CONTENT_HEIGHT = 206;
 static const char *LANGUAGE_OPTIONS[] = {"Espanol", "English", "Italiano", "Deutsch"};
 static constexpr uint8_t LANGUAGE_COUNT = sizeof(LANGUAGE_OPTIONS) / sizeof(LANGUAGE_OPTIONS[0]);
 
+static const char *LED_MODE_OPTIONS[] = {"Off", "Panel+Bar", "4 Channels", "Beacon", "Work Light"};
+static constexpr uint8_t LED_MODE_COUNT = sizeof(LED_MODE_OPTIONS) / sizeof(LED_MODE_OPTIONS[0]);
+
 SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblController, AppSettingsManager &appSettingsManager, StorageManager &storageManager)
     : // Menu principal
-      aboutRow(Rect{CONTENT_X + 8, CONTENT_Y + 8, 244, 40}, tr(StringId::Settings_About)),
-      wifiRow(Rect{CONTENT_X + 8, CONTENT_Y + 52, 244, 40}, tr(StringId::Settings_Wifi)),
-      machineRow(Rect{CONTENT_X + 8, CONTENT_Y + 96, 244, 40}, tr(StringId::Settings_Machine)),
-      controlRow(Rect{CONTENT_X + 8, CONTENT_Y + 140, 244, 40}, tr(StringId::Settings_Control)),
+      aboutRow(Rect{CONTENT_X + 8, CONTENT_Y + 4, 244, 36}, tr(StringId::Settings_About)),
+      wifiRow(Rect{CONTENT_X + 8, CONTENT_Y + 44, 244, 36}, tr(StringId::Settings_Wifi)),
+      machineRow(Rect{CONTENT_X + 8, CONTENT_Y + 84, 244, 36}, tr(StringId::Settings_Machine)),
+      controlRow(Rect{CONTENT_X + 8, CONTENT_Y + 124, 244, 36}, tr(StringId::Settings_Control)),
+      ledRow(Rect{CONTENT_X + 8, CONTENT_Y + 164, 244, 36}, tr(StringId::Settings_LedMenu)),
 
       // Acerca del dispositivo
       aboutBackButton(
@@ -64,6 +68,17 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
       screenSleepMinutesRow(Rect{0,0,244,36}, tr(StringId::Settings_ScreenSleepMinutes)),
       buzzerLabel(Rect{0,0,150,20}, tr(StringId::Settings_Buzzer), Theme::Text, 2, Theme::Background, false),
       buzzerToggle(Rect{0,0,48,24}, true),
+      ledBrightnessRow(Rect{CONTENT_X + 8, CONTENT_Y + 84, 244, 38}, tr(StringId::Settings_LedBrightness)),
+      restartRow(Rect{CONTENT_X + 8, CONTENT_Y + 196, 244, 36}, tr(StringId::Settings_Restart)),
+
+      ledBackButton(
+          Rect{CONTENT_X + 8, CONTENT_Y + 4, 28, 24},
+          Icons::Back, Icons::HEADER_WIDTH, Icons::HEADER_HEIGHT,
+          Theme::Background, Theme::Text, false),
+      ledTitleLabel(Rect{CONTENT_X + 44, CONTENT_Y + 4, 150, 20}, tr(StringId::Settings_LedMenu), Theme::Text, 2, Theme::Background, false),
+      ledModeRow(Rect{CONTENT_X + 8, CONTENT_Y + 42, 244, 38}, tr(StringId::Settings_LedMode)),
+      ledInfoLine1(Rect{CONTENT_X + 8, CONTENT_Y + 136, 244, 16}, "LED1:GRBL  LED2:WiFi  LED3:SD  LED4:Tool", Theme::TextSecondary, 1, Theme::Background, false),
+      ledInfoLine2(Rect{CONTENT_X + 8, CONTENT_Y + 154, 244, 16}, "Alarm: Red strobe | OTA: Purple scanner", Theme::TextSecondary, 1, Theme::Background, false),
 
       // Wifi manager
       wifi(wifiManager),
@@ -90,6 +105,8 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
                           { switchToPage(SettingsPage::Machine); });
     controlRow.setOnPress([this]()
                           { switchToPage(SettingsPage::Control); });
+    ledRow.setOnPress([this]()
+                      { switchToPage(SettingsPage::Led); });
 
     aboutBackButton.setOnPress([this]()
                                { switchToPage(SettingsPage::Menu); });
@@ -99,6 +116,8 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
                                  { switchToPage(SettingsPage::Menu); });
     controlBackButton.setOnPress([this]()
                                  { switchToPage(SettingsPage::Menu); });
+    ledBackButton.setOnPress([this]()
+                             { switchToPage(SettingsPage::Menu); });
 
     // About Device
     aboutContent.attachTo(aboutScrollPanel);
@@ -230,6 +249,23 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
         enumPicker.show(tr(StringId::Settings_Language), LANGUAGE_OPTIONS, LANGUAGE_COUNT, (uint8_t)appSettings.getLanguage()); 
     });
 
+    ledModeRow.setValue(LED_MODE_OPTIONS[(uint8_t)appSettings.getLedMode()]);
+    ledModeRow.setOnPress([this]() {
+        enumPickerTarget = EnumPickerTarget::LedMode;
+        enumPicker.show(tr(StringId::Settings_LedMode), LED_MODE_OPTIONS, LED_MODE_COUNT, (uint8_t)appSettings.getLedMode());
+    });
+
+    ledBrightnessRow.setValue(String(appSettings.getLedBrightness()) + "%");
+    ledBrightnessRow.setOnPress([this]() {
+        numericPadTarget = NumericPadTarget::LedBrightness;
+        numericPad.show(tr(StringId::Settings_LedBrightness), appSettings.getLedBrightness());
+    });
+
+    restartRow.setValue("ESP32");
+    restartRow.setOnPress([this]() {
+        if (onRestartRequested) onRestartRequested();
+    });
+
     controlScrollPanel.addChild(&jogFeedRow, 0, 0);
     controlScrollPanel.addChild(&framingFeedRow, 0, 38);
     controlScrollPanel.addChild(&safeZRow, 0, 38 + 38);
@@ -245,6 +281,7 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
     controlScrollPanel.addChild(&screenSleepToggle, 192, 254);
     controlScrollPanel.addChild(&screenSleepMinutesRow, 0, 290);
     controlScrollPanel.addChild(&languageRow, 0, 324);
+    controlScrollPanel.addChild(&restartRow, 0, 362);
 
     // general
 
@@ -279,6 +316,15 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
                 screenSleepMinutesRow.setValue(String(minutes) + " min");
                 break;
             }
+
+            case NumericPadTarget::LedBrightness:
+            {
+                uint8_t pct = (uint8_t)constrain((int)roundf(value), 0, 100);
+                appSettings.setLedBrightness(pct);
+                ledBrightnessRow.setValue(String(pct) + "%");
+                if (onLedBrightnessChanged) onLedBrightnessChanged(pct);
+                break;
+            }
         } });
 
     numericPad.setOnCancel([this]() {});
@@ -297,11 +343,17 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
                 languageRow.setValue(LANGUAGE_OPTIONS[index]); 
                 if (onLanguageChanged) onLanguageChanged();
                 break;
+
+            case EnumPickerTarget::LedMode:
+                appSettings.setLedMode((LedMode)index);
+                ledModeRow.setValue(LED_MODE_OPTIONS[(uint8_t)appSettings.getLedMode()]);
+                if (onLedModeChanged) onLedModeChanged(appSettings.getLedMode());
+                break;
         } });
 
     // ---------- widgets control--------------
 
-    menuWidgets = {&aboutRow, &wifiRow, &machineRow, &controlRow};
+    menuWidgets = {&aboutRow, &wifiRow, &machineRow, &controlRow, &ledRow};
 
     aboutWidgets = {
         &aboutBackButton, &aboutTitleLabel,
@@ -321,6 +373,11 @@ SettingsScreen::SettingsScreen(WifiManager &wifiManager, GrblController &grblCon
         &controlBackButton, &controlTitleLabel,
         &controlScrollPanel};
 
+    ledWidgets = {
+        &ledBackButton, &ledTitleLabel,
+        &ledModeRow, &ledBrightnessRow,
+        &ledInfoLine1, &ledInfoLine2};
+
     widgets = menuWidgets;
 }
 
@@ -330,6 +387,12 @@ void SettingsScreen::switchToPage(SettingsPage page)
 
     if (page == SettingsPage::About)
         aboutContent.refresh();
+
+    if (page == SettingsPage::Led)
+    {
+        ledModeRow.setValue(LED_MODE_OPTIONS[(uint8_t)appSettings.getLedMode()]);
+        ledBrightnessRow.setValue(String(appSettings.getLedBrightness()) + "%");
+    }
 
     if (page == SettingsPage::Wifi)
     {
@@ -359,6 +422,9 @@ void SettingsScreen::switchToPage(SettingsPage page)
         break;
     case SettingsPage::Control:
         widgets = controlWidgets;
+        break;
+    case SettingsPage::Led:
+        widgets = ledWidgets;
         break;
     }
 
@@ -455,6 +521,8 @@ void SettingsScreen::onEnter()
     buzzerToggle.setState(appSettings.isBuzzerEnabled());
     screenSleepToggle.setState(appSettings.isScreenSleepEnabled());
     screenSleepMinutesRow.setValue(String(appSettings.getScreenSleepMinutes()) + " min");
+    ledModeRow.setValue(LED_MODE_OPTIONS[(uint8_t)appSettings.getLedMode()]);
+    ledBrightnessRow.setValue(String(appSettings.getLedBrightness()) + "%");
     languageRow.setValue(LANGUAGE_OPTIONS[(int)appSettings.getLanguage()]);
 }
 
@@ -466,4 +534,19 @@ void SettingsScreen::setOnLanguageChanged(LanguageChangeCallback callback)
 void SettingsScreen::setOnBuzzerChanged(BoolChangeCallback callback)
 {
     onBuzzerChanged = callback;
+}
+
+void SettingsScreen::setOnLedBrightnessChanged(BrightnessChangeCallback callback)
+{
+    onLedBrightnessChanged = callback;
+}
+
+void SettingsScreen::setOnLedModeChanged(LedModeChangeCallback callback)
+{
+    onLedModeChanged = callback;
+}
+
+void SettingsScreen::setOnRestartRequested(RestartCallback callback)
+{
+    onRestartRequested = callback;
 }

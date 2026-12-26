@@ -1,5 +1,47 @@
 #include "grbl_controller.h"
 
+namespace
+{
+    struct MutexGuard
+    {
+        SemaphoreHandle_t mtx;
+        bool locked = false;
+        explicit MutexGuard(SemaphoreHandle_t m) : mtx(m)
+        {
+            if (mtx)
+                locked = (xSemaphoreTake(mtx, portMAX_DELAY) == pdTRUE);
+        }
+        ~MutexGuard()
+        {
+            if (locked && mtx)
+                xSemaphoreGive(mtx);
+        }
+    };
+}
+
+GrblController::GrblController()
+{
+    txMutex = xSemaphoreCreateMutex();
+    consoleMutex = xSemaphoreCreateMutex();
+}
+
+void GrblController::writeSerialByte(uint8_t byteCmd)
+{
+    if (!serial)
+        return;
+    MutexGuard lock(txMutex);
+    serial->write(byteCmd);
+}
+
+void GrblController::writeSerialLine(const String& line)
+{
+    if (!serial)
+        return;
+    MutexGuard lock(txMutex);
+    serial->print(line);
+    serial->print('\n');
+}
+
 void GrblController::begin(HardwareSerial &serialPort, unsigned long baud, int8_t rxPin, int8_t txPin)
 {
     serial = &serialPort;
@@ -32,6 +74,18 @@ void GrblController::sendLine(const String &line)
     okFlag = false;
     errorFlag = false;
 
+    String trimmed = line;
+    trimmed.trim();
+    if (trimmed.startsWith("$") && trimmed.indexOf('=') > 0)
+        parseSettingLine(trimmed);
+    else if (!simulated && connectionState == GrblConnectionState::Connected && trimmed.equalsIgnoreCase("$H"))
+    {
+        // Classic AVR GRBL pauses '?' status responses during $H; enter Home immediately so UI/LEDs stay synced
+        homingActive = true;
+        homingStartedAt = millis();
+        status.state = GrblState::Home;
+    }
+
     logConsole(true, line);
 
     if (simulated)
@@ -53,18 +107,14 @@ void GrblController::sendLine(const String &line)
         return;
     }
 
-    if (!serial)
-        return;
-    serial->print(line);
-    serial->print('\n');
+    writeSerialLine(line);
 }
 
 void GrblController::requestStatus()
 {
     if (simulated)
         return;
-    if (serial)
-        serial->write('?');
+    writeSerialByte('?');
 }
 void GrblController::feedHold()
 {
@@ -73,8 +123,7 @@ void GrblController::feedHold()
         status.state = GrblState::Hold;
         return;
     }
-    if (serial)
-        serial->write('!');
+    sendRealtimeByte('!');
 }
 void GrblController::cycleStart()
 {
@@ -83,19 +132,93 @@ void GrblController::cycleStart()
         status.state = GrblState::Run;
         return;
     }
-    if (serial)
-        serial->write('~');
+    sendRealtimeByte('~');
 }
 void GrblController::softReset()
 {
+    logConsole(true, "[CTRL-X] 0x18 (Soft Reset)");
+    okFlag = false;
+    errorFlag = false;
+    homingActive = false;
+    alarmResetRequired = false;
+    lastResponseAt = millis();
+    status.feedOverride = 100;
+    status.rapidOverride = 100;
+    status.spindleOverride = 100;
     if (simulated)
     {
         status.state = GrblState::Idle;
         simOkAt = 0;
+        resetCount++;
         return;
     }
-    if (serial)
-        serial->write(0x18);
+    writeSerialByte(0x18);
+}
+
+void GrblController::sendRealtimeByte(uint8_t byteCmd)
+{
+    if (!serial)
+        return;
+    MutexGuard lock(txMutex);
+    serial->write(byteCmd);
+    serial->write('?');
+}
+
+void GrblController::feedOverrideReset()
+{
+    status.feedOverride = 100;
+    if (!simulated)
+        sendRealtimeByte(0x90);
+}
+
+void GrblController::feedOverrideDelta(int8_t delta)
+{
+    if (simulated)
+    {
+        status.feedOverride = (uint8_t)constrain((int)status.feedOverride + delta, 10, 200);
+        return;
+    }
+    uint8_t cmd = 0;
+    if (delta == 10) cmd = 0x91;
+    else if (delta == -10) cmd = 0x92;
+    else if (delta == 1) cmd = 0x93;
+    else if (delta == -1) cmd = 0x94;
+    if (cmd != 0)
+        sendRealtimeByte(cmd);
+}
+
+void GrblController::setRapidOverride(uint8_t percent)
+{
+    uint8_t cmd = 0x95;
+    uint8_t clamped = 100;
+    if (percent <= 25) { cmd = 0x97; clamped = 25; }
+    else if (percent <= 50) { cmd = 0x96; clamped = 50; }
+    status.rapidOverride = clamped;
+    if (!simulated)
+        sendRealtimeByte(cmd);
+}
+
+void GrblController::spindleOverrideReset()
+{
+    status.spindleOverride = 100;
+    if (!simulated)
+        sendRealtimeByte(0x99);
+}
+
+void GrblController::spindleOverrideDelta(int8_t delta)
+{
+    if (simulated)
+    {
+        status.spindleOverride = (uint8_t)constrain((int)status.spindleOverride + delta, 10, 200);
+        return;
+    }
+    uint8_t cmd = 0;
+    if (delta == 10) cmd = 0x9A;
+    else if (delta == -10) cmd = 0x9B;
+    else if (delta == 1) cmd = 0x9C;
+    else if (delta == -1) cmd = 0x9D;
+    if (cmd != 0)
+        sendRealtimeByte(cmd);
 }
 
 bool GrblController::hasPendingOk() const { return okFlag || errorFlag; }
@@ -154,11 +277,19 @@ void GrblController::update()
         lastStatusRequest = millis();
     }
 
-    // Disconnection detection: if nothing has arrived for too long, the link has gone down
-    if (hasReceivedAny && connectionState == GrblConnectionState::Connected)
+    if (homingActive && (millis() - homingStartedAt > HOMING_TIMEOUT_MS))
     {
-        if (millis() - lastResponseAt > CONNECTION_TIMEOUT_MS)
+        homingActive = false;
+    }
+
+    // Disconnection detection: if nothing has arrived for too long, the link has gone down
+    // Classic AVR GRBL also pauses '?' during homing ($H) and critical ALARM ([MSG:Reset to continue])
+    if (hasReceivedAny && connectionState == GrblConnectionState::Connected && !alarmResetRequired)
+    {
+        const unsigned long timeoutMs = homingActive ? HOMING_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
+        if (millis() - lastResponseAt > timeoutMs)
         {
+            homingActive = false;
             connectionState = GrblConnectionState::Disconnected;
             settingsLoaded = false;
         }
@@ -183,6 +314,15 @@ void GrblController::processLine(const String &line)
     if (line == "ok")
     {
         okFlag = true;
+        alarmResetRequired = false;
+
+        if (homingActive)
+        {
+            homingActive = false;
+            if (status.state == GrblState::Home)
+                status.state = GrblState::Idle;
+            requestStatus();
+        }
 
         if (settingsRequested && !settingsLoaded)
             settingsLoaded = true; // The ok that follows $$ indicates that all lines have arrived
@@ -192,32 +332,52 @@ void GrblController::processLine(const String &line)
     if (line.startsWith("error:"))
     {
         errorFlag = true;
+        if (homingActive)
+        {
+            homingActive = false;
+            if (status.state == GrblState::Home)
+                status.state = GrblState::Unknown;
+            requestStatus();
+        }
         return;
     }
     if (line.startsWith("ALARM:"))
     {
+        homingActive = false;
+        status.state = GrblState::Alarm;
+        if (line.startsWith("ALARM:1") || line.startsWith("ALARM:2") || line.startsWith("ALARM:3"))
+            alarmResetRequired = true;
+        return;
+    }
+
+    if (line.indexOf("Reset to continue") >= 0)
+    {
+        homingActive = false;
+        alarmResetRequired = true;
         status.state = GrblState::Alarm;
         return;
     }
 
     if (line.startsWith("Grbl"))
     {
+        homingActive = false;
+        alarmResetRequired = false;
         firmwareVersion = line; // ej: "Grbl 1.1h ['$' for help]"
         settingsRequested = false;
+        okFlag = false;
+        errorFlag = false;
+        resetCount++;
+        status.feedOverride = 100;
+        status.rapidOverride = 100;
+        status.spindleOverride = 100;
+        if (status.state != GrblState::Alarm)
+            status.state = GrblState::Unknown;
         return;
     }
 
     if (line.startsWith("$") && line.indexOf('=') > 0)
     {
         parseSettingLine(line);
-        return;
-    }
-
-    if (line.startsWith("Grbl"))
-    {
-        // Welcome message after a reset - if you see this, it means settings haven't been requested yet
-        // to ensure they are refreshed after a true controller reset
-        settingsRequested = false;
         return;
     }
 }
@@ -228,26 +388,66 @@ void GrblController::parseStatusReport(const String &line)
     int pipe1 = line.indexOf('|');
     String stateStr = (pipe1 > 0) ? line.substring(1, pipe1) : line.substring(1, line.length() - 1);
 
+    GrblState parsedState = status.state;
     if (stateStr == "Idle")
-        status.state = GrblState::Idle;
+        parsedState = GrblState::Idle;
     else if (stateStr == "Run")
-        status.state = GrblState::Run;
+        parsedState = GrblState::Run;
     else if (stateStr.startsWith("Hold"))
-        status.state = GrblState::Hold;
+        parsedState = GrblState::Hold;
     else if (stateStr == "Alarm")
-        status.state = GrblState::Alarm;
+        parsedState = GrblState::Alarm;
     else if (stateStr.startsWith("Door"))
-        status.state = GrblState::Door;
+        parsedState = GrblState::Door;
     else if (stateStr == "Check")
-        status.state = GrblState::Check;
+        parsedState = GrblState::Check;
     else if (stateStr == "Home")
-        status.state = GrblState::Home;
+        parsedState = GrblState::Home;
     else if (stateStr == "Sleep")
-        status.state = GrblState::Sleep;
+        parsedState = GrblState::Sleep;
 
-    int posIndex = line.indexOf("WPos:");
-    if (posIndex < 0)
-        posIndex = line.indexOf("MPos:");
+    if (homingActive)
+    {
+        if (parsedState == GrblState::Home)
+        {
+            status.state = GrblState::Home;
+        }
+        else if ((millis() - homingStartedAt) > 600UL)
+        {
+            homingActive = false;
+            status.state = parsedState;
+        }
+    }
+    else
+    {
+        status.state = parsedState;
+        if (parsedState != GrblState::Alarm)
+            alarmResetRequired = false;
+    }
+
+    // Parse WCO first if present because MPos reports precede WCO on the same GRBL 1.1 status line
+    int wcoIndex = line.indexOf("WCO:");
+    if (wcoIndex >= 0)
+    {
+        int start = wcoIndex + 4;
+        int end = line.indexOf('|', start);
+        if (end < 0)
+            end = line.indexOf('>', start);
+
+        String wcoStr = line.substring(start, end);
+        int c1 = wcoStr.indexOf(',');
+        int c2 = wcoStr.indexOf(',', c1 + 1);
+        if (c1 > 0 && c2 > c1)
+        {
+            wcoX = wcoStr.substring(0, c1).toFloat();
+            wcoY = wcoStr.substring(c1 + 1, c2).toFloat();
+            wcoZ = wcoStr.substring(c2 + 1).toFloat();
+        }
+    }
+
+    int wposIndex = line.indexOf("WPos:");
+    int mposIndex = line.indexOf("MPos:");
+    int posIndex = (wposIndex >= 0) ? wposIndex : mposIndex;
 
     if (posIndex >= 0)
     {
@@ -259,10 +459,32 @@ void GrblController::parseStatusReport(const String &line)
         String posStr = line.substring(start, end);
         int c1 = posStr.indexOf(',');
         int c2 = posStr.indexOf(',', c1 + 1);
+        if (c1 > 0 && c2 > c1)
+        {
+            float px = posStr.substring(0, c1).toFloat();
+            float py = posStr.substring(c1 + 1, c2).toFloat();
+            float pz = posStr.substring(c2 + 1).toFloat();
 
-        status.x = posStr.substring(0, c1).toFloat();
-        status.y = posStr.substring(c1 + 1, c2).toFloat();
-        status.z = posStr.substring(c2 + 1).toFloat();
+            if (wposIndex >= 0)
+            {
+                status.x = px;
+                status.y = py;
+                status.z = pz;
+                status.mx = px + wcoX;
+                status.my = py + wcoY;
+                status.mz = pz + wcoZ;
+            }
+            else
+            {
+                // MPos reports machine coordinates: convert to work coordinates (WPos = MPos - WCO)
+                status.mx = px;
+                status.my = py;
+                status.mz = pz;
+                status.x = px - wcoX;
+                status.y = py - wcoY;
+                status.z = pz - wcoZ;
+            }
+        }
     }
 
     int fsIndex = line.indexOf("FS:");
@@ -278,6 +500,27 @@ void GrblController::parseStatusReport(const String &line)
         status.feedRate = line.substring(start, comma).toFloat();
         status.spindleSpeed = line.substring(comma + 1, end).toFloat();
     }
+
+    int ovIndex = line.indexOf("Ov:");
+    if (ovIndex >= 0)
+    {
+        int start = ovIndex + 3;
+        int end = line.indexOf('|', start);
+        if (end < 0)
+            end = line.indexOf('>', start);
+        if (end > start)
+        {
+            String ovStr = line.substring(start, end);
+            int c1 = ovStr.indexOf(',');
+            int c2 = (c1 >= 0) ? ovStr.indexOf(',', c1 + 1) : -1;
+            if (c1 > 0 && c2 > c1)
+            {
+                status.feedOverride = (uint8_t)constrain(ovStr.substring(0, c1).toInt(), 10, 200);
+                status.rapidOverride = (uint8_t)constrain(ovStr.substring(c1 + 1, c2).toInt(), 25, 100);
+                status.spindleOverride = (uint8_t)constrain(ovStr.substring(c2 + 1).toInt(), 10, 200);
+            }
+        }
+    }
 }
 
 void GrblController::jog(char axis, float distance, float feedRate)
@@ -290,12 +533,9 @@ void GrblController::jog(char axis, float distance, float feedRate)
 
     if (simulated)
     {
-        if (axis == 'X')
-            status.x += distance;
-        else if (axis == 'Y')
-            status.y += distance;
-        else if (axis == 'Z')
-            status.z += distance;
+        if (axis == 'X') { status.x += distance; status.mx += distance; }
+        else if (axis == 'Y') { status.y += distance; status.my += distance; }
+        else if (axis == 'Z') { status.z += distance; status.mz += distance; }
 
         status.state = GrblState::Run;
         simOkAt = millis() + SIM_MOVE_DELAY_MS;
@@ -313,8 +553,7 @@ void GrblController::jogCancel()
         status.state = GrblState::Idle;
         return;
     }
-    if (serial)
-        serial->write(0x85);
+    sendRealtimeByte(0x85);
 }
 
 void GrblController::home()
@@ -391,6 +630,31 @@ void GrblController::setWorkZeroAxis(char axis)
     }
 
     sendLine(cmd);
+}
+
+void GrblController::goToWorkZeroXY()
+{
+    if (simulated)
+    {
+        status.x = 0;
+        status.y = 0;
+        okFlag = true;
+        return;
+    }
+
+    sendLine("G90 G0 X0 Y0");
+}
+
+void GrblController::goToWorkZeroZ()
+{
+    if (simulated)
+    {
+        status.z = 0;
+        okFlag = true;
+        return;
+    }
+
+    sendLine("G90 G0 Z0");
 }
 
 void GrblController::probeZ(float maxDistance, float feedRate)
@@ -470,6 +734,7 @@ void GrblController::setSetting(uint8_t index, float value)
 
 void GrblController::logConsole(bool outgoing, const String& text)
 {
+    MutexGuard lock(consoleMutex);
     consoleHistory.push_back({ outgoing, text });
 
     if (consoleHistory.size() > MAX_CONSOLE_ENTRIES)
@@ -478,12 +743,42 @@ void GrblController::logConsole(bool outgoing, const String& text)
     consoleVersion++;
 }
 
-const std::vector<ConsoleEntry>& GrblController::getConsoleHistory() const { return consoleHistory; }
-uint32_t GrblController::getConsoleVersion() const { return consoleVersion; }
+std::vector<ConsoleEntry> GrblController::getConsoleSnapshot() const
+{
+    MutexGuard lock(consoleMutex);
+    return consoleHistory;
+}
+
+uint32_t GrblController::getConsoleVersion() const
+{
+    MutexGuard lock(consoleMutex);
+    return consoleVersion;
+}
 
 void GrblController::sendRaw(const String& line)
 {
     sendLine(line);
+}
+
+const char* grblStateToString(GrblState state)
+{
+    switch (state)
+    {
+        case GrblState::Idle:  return "IDLE";
+        case GrblState::Run:   return "RUN";
+        case GrblState::Hold:  return "HOLD";
+        case GrblState::Alarm: return "ALARM";
+        case GrblState::Door:  return "DOOR";
+        case GrblState::Check: return "CHECK";
+        case GrblState::Home:  return "HOME";
+        case GrblState::Sleep: return "SLEEP";
+        default:               return "---";
+    }
+}
+
+void GrblController::unlock()
+{
+    sendLine("$X");
 }
 
 String GrblController::getFirmwareVersion() const { return firmwareVersion; }

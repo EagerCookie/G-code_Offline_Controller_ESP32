@@ -32,6 +32,21 @@ void GCodeJobRunner::failRead()
     timeFrozen = true;
 }
 
+void GCodeJobRunner::abortExternalJob(const char* reason)
+{
+    Serial.println(reason);
+    if (state == JobState::Paused)
+        pausedAccumulated += millis() - pauseStartedAt;
+    closeFile();
+    waitingForOk = false;
+    programEndPending = false;
+    sawHoldSincePause = false;
+    uiResumeGraceActive = false;
+    state = JobState::Error;
+    frozenElapsedSeconds = getElapsedSeconds();
+    timeFrozen = true;
+}
+
 bool GCodeJobRunner::load(IStorageDriver& storageDriver, const String& path, uint32_t newTotalLines)
 {
     closeFile();
@@ -56,7 +71,8 @@ bool GCodeJobRunner::load(IStorageDriver& storageDriver, const String& path, uin
 
 void GCodeJobRunner::start()
 {
-    if (state != JobState::Loaded && state != JobState::Completed)
+    bool canRestartFromError = (state == JobState::Error && driver != nullptr && currentPath.length() > 0);
+    if (state != JobState::Loaded && state != JobState::Completed && !canRestartFromError)
         return;
 
     closeFile();
@@ -77,6 +93,9 @@ void GCodeJobRunner::start()
     currentLine = 0;
     waitingForOk = false;
     programEndPending = false;
+    jobResetCount = grbl.getResetCount();
+    sawHoldSincePause = false;
+    uiResumeGraceActive = false;
     parser.reset();
     state = JobState::Running;
 
@@ -90,6 +109,8 @@ void GCodeJobRunner::pause()
     if (state != JobState::Running) return;
     grbl.feedHold();
     state = JobState::Paused;
+    sawHoldSincePause = false;
+    uiResumeGraceActive = false;
 
     pauseStartedAt = millis();
 }
@@ -99,6 +120,9 @@ void GCodeJobRunner::resume()
     if (state != JobState::Paused) return;
     grbl.cycleStart();
     state = JobState::Running;
+    sawHoldSincePause = false;
+    uiResumeGraceActive = true;
+    lastUiResumeAt = millis();
 
     pausedAccumulated += millis() - pauseStartedAt;
 }
@@ -112,6 +136,8 @@ void GCodeJobRunner::stop()
 
     state = JobState::Idle;
     currentLine = 0;
+    sawHoldSincePause = false;
+    uiResumeGraceActive = false;
 
     frozenElapsedSeconds = getElapsedSeconds();
     timeFrozen = true;
@@ -192,6 +218,9 @@ void GCodeJobRunner::resumeFrom(IStorageDriver& storageDriver, const String& pat
     currentLine = 0;
     waitingForOk = false;
     programEndPending = false;
+    jobResetCount = grbl.getResetCount();
+    sawHoldSincePause = false;
+    uiResumeGraceActive = false;
 
     parser.reset();
 
@@ -215,11 +244,71 @@ void GCodeJobRunner::resumeFrom(IStorageDriver& storageDriver, const String& pat
     timeFrozen = false;
 }
 
+bool GCodeJobRunner::syncWithMachineState()
+{
+    if (state != JobState::Running && state != JobState::Paused)
+        return false;
+
+    if (grbl.getResetCount() != jobResetCount)
+    {
+        abortExternalJob("Job aborted: external GRBL reset");
+        return false;
+    }
+
+    const GrblState grblState = grbl.getStatus().state;
+    if (grblState == GrblState::Alarm)
+    {
+        abortExternalJob("Job aborted: GRBL ALARM");
+        return false;
+    }
+
+    if (grbl.getConnectionState() == GrblConnectionState::Disconnected)
+    {
+        abortExternalJob("Job aborted: GRBL disconnected");
+        return false;
+    }
+
+    if (uiResumeGraceActive && (grblState == GrblState::Run || (millis() - lastUiResumeAt > UI_RESUME_GRACE_MS)))
+        uiResumeGraceActive = false;
+
+    if (state == JobState::Running && (grblState == GrblState::Hold || grblState == GrblState::Door))
+    {
+        if (!uiResumeGraceActive)
+        {
+            state = JobState::Paused;
+            pauseStartedAt = millis();
+            sawHoldSincePause = true;
+        }
+        return false;
+    }
+
+    if (state == JobState::Paused)
+    {
+        if (grblState == GrblState::Hold || grblState == GrblState::Door)
+        {
+            sawHoldSincePause = true;
+        }
+        else if (sawHoldSincePause && (grblState == GrblState::Run || grblState == GrblState::Idle))
+        {
+            state = JobState::Running;
+            pausedAccumulated += millis() - pauseStartedAt;
+            sawHoldSincePause = false;
+            uiResumeGraceActive = false;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    return state == JobState::Running;
+}
+
 void GCodeJobRunner::update()
 {
     grbl.update();
 
-    if (state != JobState::Running)
+    if (!syncWithMachineState())
         return;
 
     if (waitingForOk)

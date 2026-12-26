@@ -13,8 +13,7 @@ void ConsoleLogWidget::syncFrom(const GrblController& grbl)
 
     lastSyncedVersion = currentVersion;
 
-    const auto& history = grbl.getConsoleHistory();
-    lines.assign(history.begin(), history.end());
+    lines = grbl.getConsoleSnapshot();
 
     if (lines.size() > MAX_LINES)
         lines.erase(lines.begin(), lines.end() - MAX_LINES);

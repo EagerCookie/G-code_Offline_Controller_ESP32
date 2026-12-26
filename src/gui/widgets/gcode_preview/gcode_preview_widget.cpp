@@ -72,6 +72,9 @@ void GCodePreviewWidget::addPoint(float x, float y)
 
 void GCodePreviewWidget::setCursor(float x, float y)
 {
+    if (fabsf(cursorX - x) < 0.0005f && fabsf(cursorY - y) < 0.0005f)
+        return;
+
     cursorX = x;
     cursorY = y;
     invalidate();

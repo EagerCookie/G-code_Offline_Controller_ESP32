@@ -9,7 +9,7 @@ static const char* SPANISH[(int)StringId::StringId_Count] = {
     "Inicio", "Archivos", "Manual", "Utilidad", "Ajustes", // Max 8 for sidebar
 
     "X+", "X-", "Y+", "Y-", "Z+", "Z-",
-    "Paso (mm)", "HOME", "SET X0", "SET Y0", "SET Z0", "PROBAR Z", "$X",
+    "Paso (mm)", "HOME", "SET X0", "SET Y0", "SET Z0", "PROBAR Z", "$X", "RESET", "XY->0",
 
     "CONTROLADORA CNC", "En Curso:", "Sin Archivo", "CORRIENDO", "PAUSADO", "TERMINADO", "ERROR", "LISTO",
     "Velocidad", "Potencia",
@@ -34,7 +34,7 @@ static const char* SPANISH[(int)StringId::StringId_Count] = {
     "Conectando...", "Conectando a", "Conectado", "Contraseña para: ", "Modo punto de acceso", "Buscando redes...",
     "Velocidad de Jog", "Velocidad de Framing", "Previsualizacion G-code", "Recuperar Trabajos", "Idioma",
     "Velocidad de Jog (mm/min)", "Velocidad de Framing (mm/min)",
-    "Altura segura Z", "Calcular Framing", "Suspender pantalla", "Minutos de Suspension", "Sonido al Presionar",
+    "Altura segura Z", "Calcular Framing", "Suspender pantalla", "Minutos de Suspension", "Sonido al Presionar", "Reiniciar ESP32", "Brillo LED", "LED WS2812", "Modo LED",
     "Almacenamiento SD", "Controlador", "Version del Controlador", "Version CNC", "Temperatura Controlador", "Almacenamiento USB",
     "Tiempo encendido", "RAM Usada / Total", "Frecuencia CPU",
     "Puerto serial", "Senal Wi-Fi", "Direccion IP", "Direccion MAC",
@@ -61,7 +61,7 @@ static const char* ENGLISH[(int)StringId::StringId_Count] = {
     "Home", "Files", "Jog", "Tools", "Settings",
 
     "X+", "X-", "Y+", "Y-", "Z+", "Z-",
-    "Step (mm)", "HOME", "SET X0", "SET Y0", "SET Z0", "PROBE Z", "$X",
+    "Step (mm)", "HOME", "SET X0", "SET Y0", "SET Z0", "PROBE Z", "$X", "RESET", "XY->0",
 
     "CNC CONTROLLER", "In Progress:", "No File.", "RUNNING", "PAUSED", "COMPLETED", "ERROR", "READY",
     "Feed", "Power",
@@ -86,7 +86,7 @@ static const char* ENGLISH[(int)StringId::StringId_Count] = {
     "Connecting...", "Connecting to", "Connected", "Password for: ", "Access point mode", "Scanning networks...",
     "Jog speed", "Framing speed", "G-code preview", "CNC Job Recovery", "Language",
     "Jogging Speed (mm/min)", "Framing Speed (mm/min)",
-    "Safe Z height", "Calculate Framing", "Screen sleep", "Sleep timeout", "Sound when Pressed",
+    "Safe Z height", "Calculate Framing", "Screen sleep", "Sleep timeout", "Sound when Pressed", "Restart ESP32", "LED Brightness", "WS2812 LED", "LED Mode",
     "SD Storage", "Controller", "Controller Version", "CNC Version", "Controller Temperature", "USB Storage",
     "Power-On Time", "RAM Used / Total", "CPU Frequency",
     "Serial Port", "Wi-Fi Signal", "IP Address", "MAC Address",
@@ -113,7 +113,7 @@ static const char* ITALIAN[(int)StringId::StringId_Count] = {
     "Home", "File", "Move", "Strumenti", "Impostazioni",
 
     "X+", "X-", "Y+", "Y-", "Z+", "Z-",
-    "Passo (mm)", "HOME", "AZZERA X", "AZZERA Y", "AZZERA Z", "SONDA Z", "$X",
+    "Passo (mm)", "HOME", "AZZERA X", "AZZERA Y", "AZZERA Z", "SONDA Z", "$X", "RESET", "XY->0",
 
     "CONTROLLER CNC", "In corso:", "Nessun File.", "IN ESECUZIONE", "IN PAUSA", "COMPLETATO", "ERRORE", "PRONTO",
     "Avanzamento", "Potenza",
@@ -137,7 +137,7 @@ static const char* ITALIAN[(int)StringId::StringId_Count] = {
     "Connessione...", "Connessione a", "Connesso", "Password per: ", "Modalita Punto d'Accesso", "Scansione reti...",
     "Velocita Move", "Velocita Framing", "Anteprima G-code", "Ripristino Lavoro CNC", "Lingua",
     "Velocita Jog (mm/min)", "Velocita Framing (mm/min)",
-    "Altezza Z Sicura", "Calcola Framing", "Sospensione Schermo", "Timeout Sospensione", "Suono Pressione", "Memoria USB"
+    "Altezza Z Sicura", "Calcola Framing", "Sospensione Schermo", "Timeout Sospensione", "Suono Pressione", "Riavvia ESP32", "Luminosita LED", "LED WS2812", "Modalita LED", "Memoria USB"
     "Memoria SD", "Controller", "Versione Controller", "Versione CNC", "Temperatura Controller",
     "Tempo di Accensione", "RAM Usata / Totale", "Frequenza CPU",
     "Porta Seriale", "Segnale Wi-Fi", "Indirizzo IP", "Indirizzo MAC",
@@ -164,7 +164,7 @@ static const char* GERMAN[(int)StringId::StringId_Count] = {
     "Home", "Dateien", "Manuell", "Werkzeuge", "Einstellu",
 
     "X+", "X-", "Y+", "Y-", "Z+", "Z-",
-    "Schritt (mm)", "HOME", "SET X0", "SET Y0", "SET Z0", "MESSEN Z", "$X",
+    "Schritt (mm)", "HOME", "SET X0", "SET Y0", "SET Z0", "MESSEN Z", "$X", "RESET", "XY->0",
 
     "CNC STEUERUNG", "In Bearbeitung:", "Keine Datei.", "LAEUFT", "PAUSIERT", "ABGESCHLOSSEN", "FEHLER", "BEREIT", "Vorschub", "Leistung",
     "X", "Y", "Z",
@@ -188,7 +188,7 @@ static const char* GERMAN[(int)StringId::StringId_Count] = {
     "Verbinden...", "Verbinden mit", "Verbunden", "Passwort fuer: ", "Access-Point-Modus", "Netzwerke werden gesucht...",
     "Verfahrgeschwindigkeit", "Framing-Geschwindigkeit", "G-Code Vorschau", "CNC Job-Wiederherstellung", "Sprache",
     "Verfahr-Geschwindigkeit (mm/min)", "Framing-Geschwindigkeit (mm/min)",
-    "Sichere Z-Hoehe", "Framing berechnen", "Bildschirm-Ruhezustand", "Ruhezustand-Time-out", "Tastenton",
+    "Sichere Z-Hoehe", "Framing berechnen", "Bildschirm-Ruhezustand", "Ruhezustand-Time-out", "Tastenton", "ESP32 Neustart", "LED-Helligkeit", "WS2812 LED", "LED-Modus",
     "SD-Speicher", "Steuerung", "Steuerungsversion", "CNC-Version", "Steuerungstemperatur", "USB-Speicher",
     "Betriebszeit", "RAM Genutzt / Gesamt", "CPU-Frequenz",
     "Serielle Schnittstelle", "WLAN-Signal", "IP-Adresse", "MAC-Adresse",

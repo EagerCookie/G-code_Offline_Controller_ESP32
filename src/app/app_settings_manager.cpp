@@ -17,8 +17,14 @@ AppSettingsManager::AppSettingsManager()
     screenSleepEnabled = prefs.getBool("sleepEn", SCREEN_SLEEP_ENABLED_DEFAULT);
     screenSleepMinutes = prefs.getUShort("sleepMin", SCREEN_SLEEP_MINUTES_DEFAULT);
     buzzerEnabled = prefs.getBool("buzzer", BUZZER_ENABLED_DEFAULT);
-    Serial.printf("[Settings] Cargado: jogFeed=%.1f framFeed=%.1f preview=%d lang=%d\n",
-        jogFeedRate, framingFeedRate, gcodePreviewEnabled, (int)language);
+    ledBrightness = (uint8_t)constrain((int)prefs.getUChar("ledBright", STATUS_LED_BRIGHTNESS_DEFAULT), 0, 100);
+    uint8_t rawLedMode = prefs.getUChar("ledMode", STATUS_LED_MODE_DEFAULT);
+    ledMode = (rawLedMode <= (uint8_t)LedMode::WorkLight) ? (LedMode)rawLedMode : (LedMode)STATUS_LED_MODE_DEFAULT;
+    deviceHostname = prefs.getString("hostname", DEVICE_HOSTNAME_DEFAULT);
+    if (deviceHostname.length() == 0)
+        deviceHostname = DEVICE_HOSTNAME_DEFAULT;
+    Serial.printf("[Settings] Cargado: jogFeed=%.1f framFeed=%.1f preview=%d lang=%d host=%s\n",
+        jogFeedRate, framingFeedRate, gcodePreviewEnabled, (int)language, deviceHostname.c_str());
 
     g_appSettings = this;
 }
@@ -102,4 +108,47 @@ void AppSettingsManager::setBuzzerEnabled(bool enabled)
 {
     buzzerEnabled = enabled;
     prefs.putBool("buzzer", enabled);
+}
+
+uint8_t AppSettingsManager::getLedBrightness() const { return ledBrightness; }
+
+void AppSettingsManager::setLedBrightness(uint8_t percent)
+{
+    ledBrightness = (uint8_t)constrain((int)percent, 0, 100);
+    prefs.putUChar("ledBright", ledBrightness);
+}
+
+LedMode AppSettingsManager::getLedMode() const { return ledMode; }
+
+void AppSettingsManager::setLedMode(LedMode mode)
+{
+    uint8_t clamped = (uint8_t)constrain((int)mode, 0, (int)LedMode::WorkLight);
+    ledMode = (LedMode)clamped;
+    prefs.putUChar("ledMode", clamped);
+}
+
+String AppSettingsManager::getHostname() const { return deviceHostname; }
+
+void AppSettingsManager::setHostname(const String& rawHostname)
+{
+    String clean;
+    clean.reserve(32);
+    for (size_t i = 0; i < rawHostname.length() && clean.length() < 32; ++i)
+    {
+        char c = rawHostname[i];
+        if (isalnum((unsigned char)c) || c == '-')
+            clean += c;
+        else if (c == ' ' || c == '_')
+        {
+            if (clean.length() > 0 && clean[clean.length() - 1] != '-')
+                clean += '-';
+        }
+    }
+    while (clean.startsWith("-"))
+        clean.remove(0, 1);
+    while (clean.endsWith("-"))
+        clean.remove(clean.length() - 1);
+
+    deviceHostname = clean.length() ? clean : String(DEVICE_HOSTNAME_DEFAULT);
+    prefs.putString("hostname", deviceHostname);
 }

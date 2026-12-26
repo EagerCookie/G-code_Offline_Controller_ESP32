@@ -35,6 +35,7 @@ App::App()
       toolsScreen(grblController),
       framingRunner(grblController),
       settingsScreen(wifiManager, grblController, appSettings, storageManager),
+      statusLed(WS2812_PIN),
       screenSleep(display, appSettings),
       backlight(display),
       webServer(grblController, jobRunner, framingRunner, appSettings, storageManager, homeScreen),
@@ -45,10 +46,27 @@ App::App()
 
 void App::begin()
 {
+    // Deselect all shared-bus SPI devices before initializing SD or display
+#ifdef TFT_CS
+    pinMode(TFT_CS, OUTPUT);
+    digitalWrite(TFT_CS, HIGH);
+#endif
+#ifdef TOUCH_CS
+    pinMode(TOUCH_CS, OUTPUT);
+    digitalWrite(TOUCH_CS, HIGH);
+#endif
+    pinMode(SD_CS_PIN, OUTPUT);
+    digitalWrite(SD_CS_PIN, HIGH);
+    if (OTA_RESET_SENSE_PIN != 255)
+        pinMode(OTA_RESET_SENSE_PIN, INPUT_PULLUP);
+
     grblController.begin(Serial2, 115200, GRBL_RX_PIN, GRBL_TX_PIN);
+    // Initialize display first so TFT_RST resets the panel before SD shares VSPI
+    display.begin();
+    // Ensure backlight is ON before touch.begin(), which blocks on first-boot calibration
+    display.setBacklightLevel(100);
     storageManager.begin();
     //grblController.beginSimulated();
-    display.begin();
 
     constexpr bool FORCE_TOUCH_CALIBRATION = false;
     bool touchOk = touch.begin(FORCE_TOUCH_CALIBRATION);
@@ -60,6 +78,7 @@ void App::begin()
     screenManager.registerScreen(3, &toolsScreen, tr(StringId::Sidebar_Tools));
     screenManager.registerScreen(4, &settingsScreen, tr(StringId::Sidebar_Settings));
 
+    wifiManager.setHostname(appSettings.getHostname());
     wifiManager.begin();
     jobRecovery.begin();
     webServer.begin();
@@ -78,6 +97,15 @@ void App::begin()
 
     homeScreen.setOnPlayPause([this]()
                               {
+                                  if (framingRunner.isRunning())
+                                  {
+                                      if (framingRunner.isPaused())
+                                          framingRunner.resume();
+                                      else
+                                          framingRunner.pause();
+                                      return;
+                                  }
+
                                   JobState state = jobRunner.getState();
 
                                   if (state == JobState::Running)
@@ -96,25 +124,31 @@ void App::begin()
                                   } });
     homeScreen.setOnStop([this]()
                          {
-        jobRunner.stop();
-        jobRecovery.clear(); });
+        bool handled = false;
+        if (framingRunner.isRunning())
+        {
+            framingRunner.stop();
+            handled = true;
+        }
+        JobState st = jobRunner.getState();
+        if (st == JobState::Running || st == JobState::Paused)
+        {
+            jobRunner.stop();
+            handled = true;
+        }
+        jobRecovery.clear();
+        if (!handled && grblController.getConnectionState() == GrblConnectionState::Connected)
+        {
+            GrblState gs = grblController.getStatus().state;
+            if (gs == GrblState::Run || gs == GrblState::Hold || gs == GrblState::Home || gs == GrblState::Door)
+                grblController.softReset();
+        } });
 
-    homeScreen.setOnFraming([this](){
-        if (!homeScreen.hasValidProjectBounds())
-        {
-            infoModal.show(display, tr(StringId::Modal_Framing_Error));
-            return;
-        }
-        float powerTool = 0.0f;
-        if (toolsScreen.getToolManager().getActiveIndex() >= 0)
-        {
-            ToolProfile tool = toolsScreen.getToolManager().getActiveTool();
-            powerTool = tool.defaultPower;
-        }
-        framingRunner.start(
-            homeScreen.getProjectMinX(), homeScreen.getProjectMinY(),
-            homeScreen.getProjectMaxX(), homeScreen.getProjectMaxY(),
-            appSettings.getFramingFeedRate(), powerTool); });
+    homeScreen.setOnFraming([this]() {
+        String errReason;
+        if (!startFraming(errReason))
+            infoModal.show(display, errReason);
+    });
 
     filesScreen.setOnFileSelected([this](const String &path)
                                   {
@@ -133,8 +167,19 @@ void App::begin()
     settingsScreen.setOnBuzzerChanged([this](bool enabled)
                                       { buzzer.setEnabled(enabled); });
 
+    settingsScreen.setOnLedBrightnessChanged([this](uint8_t percent)
+                                             { statusLed.setMaxBrightness(percent); });
+
+    settingsScreen.setOnLedModeChanged([this](LedMode mode)
+                                       { statusLed.setMode(mode); });
+
     settingsScreen.setOnLanguageChanged([this]()
                                         {
+        confirmTarget = ConfirmModalTarget::LanguageRestart;
+        confirmModal.show(display, tr(StringId::App_Modal_Language)); });
+
+    settingsScreen.setOnRestartRequested([this]()
+                                         {
         confirmTarget = ConfirmModalTarget::LanguageRestart;
         confirmModal.show(display, tr(StringId::App_Modal_Language)); });
 
@@ -243,16 +288,134 @@ void App::begin()
         confirmTarget = ConfirmModalTarget::DeleteToolConfirm;
         confirmModal.show(display, tr(StringId::Tool_Delete_Confirm)); });
 
+    webServer.setOnFramingRequested([this](String& errorReason)
+                                    { return startFraming(errorReason); });
+
+    webServer.setOnLedSettingsChanged([this](LedMode mode, uint8_t brightness)
+                                      {
+        statusLed.setMode(mode);
+        statusLed.setMaxBrightness(brightness); });
+
+    webServer.setOnHostnameChanged([this](const String& hostname)
+                                   { wifiManager.setHostname(hostname); });
+
+    webServer.setOnLedPreviewChanged([this](const String& scen, uint8_t pct)
+                                     {
+        ledPreviewScenario = (scen.length() > 0) ? scen : "live";
+        ledPreviewPercent = pct;
+        if (ledPreviewScenario == "live")
+        {
+            ledPreviewUntil = 0;
+        }
+        else
+        {
+            ledPreviewUntil = millis() + 10000UL;
+            if (ledPreviewScenario == "completed")
+                statusLed.notifyJobCompleted();
+        } });
+
+    webServer.setOnToolRequested([this](bool apply, const String& mode, int8_t reqIdx, String& outJsonOrErr) -> bool
+                                 {
+        ToolProfileManager& tm = toolsScreen.getToolManager();
+        const auto& profiles = tm.getProfiles();
+        if (apply)
+        {
+            JobState js = jobRunner.getState();
+            if (js == JobState::Running || js == JobState::Paused || framingRunner.isRunning())
+            {
+                outJsonOrErr = "Stop active job or framing before switching tool";
+                return false;
+            }
+            if (grblController.getConnectionState() == GrblConnectionState::Connected)
+            {
+                GrblState gs = grblController.getStatus().state;
+                if (gs != GrblState::Idle && gs != GrblState::Unknown)
+                {
+                    outJsonOrErr = "Machine must be IDLE to change tool ($32)";
+                    return false;
+                }
+            }
+
+            if (reqIdx >= 0 && reqIdx < (int8_t)profiles.size())
+            {
+                tm.setActiveIndex(reqIdx);
+                bool wantLaser = (profiles[reqIdx].type == ToolType::Laser);
+                if (grblController.isLaserMode() != wantLaser)
+                    grblController.setSetting(32, wantLaser ? 1.0f : 0.0f);
+                laserModeSynced = true;
+            }
+            else if (reqIdx == -1)
+            {
+                tm.setActiveIndex(-1);
+            }
+            else if (mode == "laser" || mode == "spindle")
+            {
+                bool wantLaser = (mode == "laser");
+                if (grblController.isLaserMode() != wantLaser)
+                    grblController.setSetting(32, wantLaser ? 1.0f : 0.0f);
+
+                ToolType targetType = wantLaser ? ToolType::Laser : ToolType::Spindle;
+                int8_t active = tm.getActiveIndex();
+                if (active < 0 || active >= (int8_t)profiles.size() || profiles[active].type != targetType)
+                {
+                    int8_t found = -1;
+                    for (size_t i = 0; i < profiles.size(); ++i)
+                    {
+                        if (profiles[i].type == targetType)
+                        {
+                            found = (int8_t)i;
+                            break;
+                        }
+                    }
+                    tm.setActiveIndex(found);
+                }
+                laserModeSynced = true;
+            }
+            else
+            {
+                outJsonOrErr = "Invalid tool mode or profile index";
+                return false;
+            }
+        }
+
+        String json = "{";
+        json += "\"laserMode\":" + String(grblController.isLaserMode() ? "true" : "false") + ",";
+        json += "\"activeIndex\":" + String((int)tm.getActiveIndex()) + ",";
+        json += "\"profiles\":[";
+        for (size_t i = 0; i < profiles.size(); ++i)
+        {
+            if (i > 0) json += ",";
+            String escaped = profiles[i].name;
+            escaped.replace("\\", "\\\\");
+            escaped.replace("\"", "\\\"");
+            json += "{\"index\":" + String(i) + ",\"name\":\"" + escaped + "\",\"type\":\"";
+            json += (profiles[i].type == ToolType::Laser ? "laser" : "spindle");
+            json += "\",\"diameter\":" + String(profiles[i].diameterMm, 1) + ",\"power\":" + String((int)profiles[i].defaultPower) + "}";
+        }
+        json += "]}";
+        outJsonOrErr = json;
+        return true; });
+
     webServer.setOnFileSelected([this](StorageSource source, const String &path)
                                 {
+        JobState state = jobRunner.getState();
+        if (state == JobState::Running || state == JobState::Paused)
+            return;
+
         pendingFilePath = path;
-        pendingSource = source; 
-        confirmTarget = ConfirmModalTarget::LoadFile;
+        pendingSource = source;
 
-        int lastSlash = path.lastIndexOf('/');
-        String filename = (lastSlash >= 0) ? path.substring(lastSlash + 1) : path;
+        loadingModal.show(tr(StringId::App_Loading_File));
+        loadingModal.draw(display);
 
-        confirmModal.show(display, tr(StringId::App_Open_File) + filename + "?"); });
+        IStorageDriver &driver = storageManager.getDriver(pendingSource);
+        homeScreen.loadJob(driver, pendingFilePath, appSettings.isGcodePreviewEnabled(), appSettings.isFramingEnabled());
+        if (jobRunner.load(driver, pendingFilePath, homeScreen.getTotalLines()))
+            webServer.setActiveFile(pendingSource, pendingFilePath);
+
+        loadingModal.hide();
+        screenManager.switchToScreen(0);
+        screenManager.redrawAll(); });
     
     screenManager.showInitialScreen(0);
     screenManager.setSdStatus(storageManager.isSdAvailable());
@@ -260,10 +423,17 @@ void App::begin()
     screenManager.setUsbStatus(storageManager.isUsbAvailable());
     buzzer.begin();
     buzzer.setEnabled(appSettings.isBuzzerEnabled());
+    statusLed.setMode(appSettings.getLedMode());
+    statusLed.setMaxBrightness(appSettings.getLedBrightness());
+    statusLed.begin();
     backlight.fadeTo(100, 2000);
 
     String designedByBootItem = String("Designed By Kosey ") + CONTROL_VERSION;
+#if ENABLE_CH376_USB
     String usbStorageBootItem = String("Mounting USB Storage version 0x") + String(toupper(storageManager.getUsbChipVersion()), HEX) + "...";
+#else
+    String usbStorageBootItem = "USB Storage (CH376S) disabled";
+#endif
     std::vector<BootItem> bootSequence = {
         {"Starting Kernel & GPIO Setup...", true},
         {usbStorageBootItem.c_str(), storageManager.Ch376Available()},
@@ -315,7 +485,99 @@ void App::update()
     wifiManager.update();
 
     screenManager.setWifiStatus(wifiManager.getMode() == WifiMode::Connected);
-    screenManager.setMachineStatus(grblController.getConnectionState() == GrblConnectionState::Connected);
+    bool machineConnected = grblController.getConnectionState() == GrblConnectionState::Connected;
+    GrblState currentGrblState = grblController.getStatus().state;
+    screenManager.setMachineStatus(machineConnected);
+    screenManager.setGrblState(currentGrblState, machineConnected);
+
+    static bool wasAlarmState = false;
+    bool isAlarmState = (machineConnected && currentGrblState == GrblState::Alarm) || (jobRunner.getState() == JobState::Error);
+    if (isAlarmState && !wasAlarmState)
+        buzzer.playAlarmTone();
+    wasAlarmState = isAlarmState;
+
+    float jobPercent = 0.0f;
+    if (jobRunner.getTotalLines() > 0)
+        jobPercent = (float)jobRunner.getCurrentLine() * 100.0f / (float)jobRunner.getTotalLines();
+    else if (jobRunner.getFileSize() > 0)
+        jobPercent = (float)jobRunner.getFilePosition() * 100.0f / (float)jobRunner.getFileSize();
+
+    StatusLedState ledState;
+    ledState.grblConnected = machineConnected;
+    ledState.grblState = currentGrblState;
+    ledState.jobState = jobRunner.getState();
+    ledState.jobPercent = jobPercent;
+    ledState.framingActive = framingRunner.isRunning();
+    ledState.otaActive = webServer.isOtaInProgress();
+    ledState.sdOk = storageManager.isSdAvailable();
+    ledState.wifiConnected = (wifiManager.getMode() == WifiMode::Connected);
+    ledState.wifiApMode = (wifiManager.getMode() == WifiMode::AccessPoint);
+    ledState.wifiRssi = ledState.wifiConnected ? WiFi.RSSI() : -100;
+    ledState.laserMode = grblController.isLaserMode();
+    if (ledPreviewScenario != "live")
+    {
+        if (millis() >= ledPreviewUntil)
+        {
+            ledPreviewScenario = "live";
+        }
+        else if (!isAlarmState && !ledState.otaActive)
+        {
+            if (ledPreviewScenario == "idle")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Idle;
+                ledState.jobState = JobState::Idle;
+                ledState.framingActive = false;
+            }
+            else if (ledPreviewScenario == "running")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Run;
+                ledState.jobState = JobState::Running;
+                ledState.jobPercent = (float)ledPreviewPercent;
+                ledState.framingActive = false;
+            }
+            else if (ledPreviewScenario == "paused")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Hold;
+                ledState.jobState = JobState::Paused;
+                ledState.jobPercent = (float)ledPreviewPercent;
+                ledState.framingActive = false;
+            }
+            else if (ledPreviewScenario == "home")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Home;
+                ledState.jobState = JobState::Idle;
+                ledState.framingActive = false;
+            }
+            else if (ledPreviewScenario == "framing")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Run;
+                ledState.jobState = JobState::Idle;
+                ledState.framingActive = true;
+            }
+            else if (ledPreviewScenario == "completed")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Idle;
+                ledState.jobState = JobState::Idle;
+                ledState.framingActive = false;
+            }
+            else if (ledPreviewScenario == "alarm")
+            {
+                ledState.grblConnected = true;
+                ledState.grblState = GrblState::Alarm;
+            }
+            else if (ledPreviewScenario == "ota")
+            {
+                ledState.otaActive = true;
+            }
+        }
+    }
+    statusLed.update(ledState);
     if (grblController.getConnectionState() != GrblConnectionState::Connected)
     {
         laserModeSynced = false; // If disconnected, we re-synchronize upon reconnection.
@@ -346,7 +608,9 @@ void App::update()
         jobRunner.getTotalLines(),
         jobRunner.getElapsedSeconds(),
         jobRunner.getFilePosition(),
-        jobRunner.getFileSize()
+        jobRunner.getFileSize(),
+        framingRunner.isRunning(),
+        framingRunner.isPaused()
     );
 
     if (jobRunner.getState() == JobState::Running && appSettings.isJobRecoveryEnabled())
@@ -367,6 +631,7 @@ void App::update()
     if (currentJobState == JobState::Completed && lastJobState != JobState::Completed)
     {
         buzzer.playCompletionMelody();
+        statusLed.notifyJobCompleted();
 
         String message = String(tr(StringId::Job_Completed_Title)) + "\n\n" +
                          homeScreen.getFilename() + "\n" +
@@ -395,7 +660,8 @@ void App::update()
         settingsScreen.isNumericPadVisible() ||
         settingsScreen.isEnumPickerVisible() ||
         toolsScreen.isKeyboardVisible() ||
-        toolsScreen.isNumericPadVisible();
+        toolsScreen.isNumericPadVisible() ||
+        jogScreen.isNumericPadVisible();
 
     bool wasConsoleVisible = gcodeConsole.isVisible();
 
@@ -446,6 +712,12 @@ void App::update()
         if (!toolsScreen.isNumericPadVisible())
             screenManager.redrawAll();
     }
+    else if (jogScreen.isNumericPadVisible())
+    {
+        consumed = jogScreen.handleNumericPadTouch(event);
+        if (!jogScreen.isNumericPadVisible())
+            screenManager.redrawAll();
+    }
     else
     {
         consumed = screenManager.handleTouch(event);
@@ -474,6 +746,8 @@ void App::update()
             toolsScreen.drawKeyboard(display);
         if (toolsScreen.isNumericPadVisible())
             toolsScreen.drawNumericPad(display);
+        if (jogScreen.isNumericPadVisible())
+            jogScreen.drawNumericPad(display);
     }
 }
 
@@ -495,6 +769,54 @@ void App::updateGCodeEngine()
     framingRunner.update();
 }
 
+bool App::startFraming(String& errorReason)
+{
+    JobState jobState = jobRunner.getState();
+    if (jobState == JobState::Running || jobState == JobState::Paused)
+    {
+        errorReason = "Stop active job before framing";
+        return false;
+    }
+
+    if (framingRunner.isRunning())
+    {
+        errorReason = "Framing already running";
+        return false;
+    }
+
+    if (grblController.getConnectionState() != GrblConnectionState::Connected)
+    {
+        errorReason = "GRBL not connected";
+        return false;
+    }
+
+    if (grblController.getStatus().state == GrblState::Alarm)
+    {
+        errorReason = "GRBL in ALARM (unlock or home first)";
+        return false;
+    }
+
+    if (!homeScreen.hasValidProjectBounds())
+    {
+        errorReason = tr(StringId::Modal_Framing_Error);
+        return false;
+    }
+
+    float powerTool = 0.0f;
+    if (toolsScreen.getToolManager().getActiveIndex() >= 0)
+    {
+        ToolProfile tool = toolsScreen.getToolManager().getActiveTool();
+        if (tool.type == ToolType::Laser)
+            powerTool = tool.defaultPower;
+    }
+
+    framingRunner.start(
+        homeScreen.getProjectMinX(), homeScreen.getProjectMinY(),
+        homeScreen.getProjectMaxX(), homeScreen.getProjectMaxY(),
+        appSettings.getFramingFeedRate(), powerTool);
+    return true;
+}
+
 void App::redrawAllIncludingModals()
 {
     screenManager.redrawAll();
@@ -505,4 +827,5 @@ void App::redrawAllIncludingModals()
     gcodeConsole.requestRedraw();
     settingsScreen.requestModalsRedraw();
     toolsScreen.requestModalsRedraw();
+    jogScreen.requestModalsRedraw();
 }

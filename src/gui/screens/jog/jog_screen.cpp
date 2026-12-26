@@ -26,7 +26,11 @@ JogScreen::JogScreen(GrblController& grblController, AppSettingsManager& appSett
       setZZeroButton(Rect{CONTENT_X + 188, 200, 56, 28}, tr(StringId::Jog_SetZ0)),
 
       probeZButton(Rect{CONTENT_X + 170, 52, 74, 26}, tr(StringId::Jog_ProbeZ)),
-      unlockMachineButton(Rect{CONTENT_X + 88, 124, 40, 32}, tr(StringId::Jog_Unlock))
+      unlockMachineButton(Rect{CONTENT_X + 88, 124, 40, 32}, tr(StringId::Jog_Unlock)),
+      resetButton(Rect{CONTENT_X + 8, 88, 60, 32}, tr(StringId::Jog_Reset)),
+      feedButton(Rect{CONTENT_X + 8, 160, 74, 32}, "F:1000"),
+      goZeroButton(Rect{CONTENT_X + 192, 124, 56, 32}, tr(StringId::Jog_GoXY0)),
+      numericPad(Rect{0, 0, 320, 240})
 {
     step1Button.setSelected(true);
 
@@ -52,20 +56,41 @@ JogScreen::JogScreen(GrblController& grblController, AppSettingsManager& appSett
         waitingForProbeZero = true;
     });
 
-    unlockMachineButton.setOnPress([this]() { grbl.sendLine("$X"); });
+    unlockMachineButton.setOnPress([this]() { grbl.unlock(); });
+    resetButton.setOnPress([this]() { grbl.softReset(); });
+    feedButton.setOnPress([this]() {
+        numericPad.show(tr(StringId::Settings_Modal_JogSpeed), appSettings.getJogFeedRate());
+    });
+    goZeroButton.setOnPress([this]() { grbl.goToWorkZeroXY(); });
+
+    numericPad.setOnSubmit([this](float value) {
+        float clamped = max(1.0f, roundf(value));
+        appSettings.setJogFeedRate(clamped);
+        syncFeedButton();
+    });
+    numericPad.setOnCancel([this]() {});
+
+    syncFeedButton();
 
     widgets = {
         &stepLabel, &step01Button, &step1Button, &step10Button,
         &yPlusButton, &xMinusButton, &xPlusButton, &yMinusButton,
         &zPlusButton, &zMinusButton,
         &homeButton, &setXZeroButton, &setYZeroButton, &setZZeroButton,
-        &probeZButton, &unlockMachineButton
+        &probeZButton, &unlockMachineButton, &resetButton, &feedButton, &goZeroButton
     };
+}
+
+void JogScreen::onEnter()
+{
+    IScreen::onEnter();
+    syncFeedButton();
 }
 
 void JogScreen::update()
 {
     IScreen::update();
+    syncFeedButton();
 
     if (waitingForProbeZero && grbl.consumeOk())
     {
@@ -81,4 +106,14 @@ void JogScreen::selectStep(float step, ButtonWidget* selectedButton)
     step01Button.setSelected(selectedButton == &step01Button);
     step1Button.setSelected(selectedButton == &step1Button);
     step10Button.setSelected(selectedButton == &step10Button);
+}
+
+void JogScreen::syncFeedButton()
+{
+    int feed = (int)roundf(appSettings.getJogFeedRate());
+    if (feed == lastDisplayedFeed)
+        return;
+
+    lastDisplayedFeed = feed;
+    feedButton.setText("F:" + String(feed));
 }

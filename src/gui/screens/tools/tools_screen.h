@@ -49,6 +49,7 @@ public:
         nameKeyboard.requestRedraw();
         numericPad.requestRedraw();
     }
+    void onEnter() override { rebuildList(); }
     void onExit() override;
 
 private:

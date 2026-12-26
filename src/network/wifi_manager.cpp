@@ -1,8 +1,41 @@
 #include "wifi_manager.h"
+#include <ESPmDNS.h>
+
+void WifiManager::setHostname(const String& hostname)
+{
+    deviceHostname = hostname.length() ? hostname : String(DEVICE_HOSTNAME_DEFAULT);
+    applyHostname();
+    if (WiFi.status() == WL_CONNECTED)
+        startMdns();
+}
+
+String WifiManager::getHostname() const
+{
+    const char* current = WiFi.getHostname();
+    return (current && current[0]) ? String(current) : deviceHostname;
+}
+
+void WifiManager::applyHostname()
+{
+    WiFi.setHostname(deviceHostname.c_str());
+}
+
+void WifiManager::startMdns()
+{
+    String mdns = deviceHostname;
+    mdns.toLowerCase();
+    MDNS.end();
+    if (MDNS.begin(mdns.c_str()))
+    {
+        MDNS.addService("http", "tcp", 80);
+        mdnsStarted = true;
+    }
+}
 
 void WifiManager::begin()
 {
     prefs.begin("wifi", false);
+    applyHostname();
 
     if (!tryStoredCredentials())
         startAccessPoint();
@@ -23,7 +56,9 @@ bool WifiManager::tryStoredCredentials()
 
 void WifiManager::connect(const String& ssid, const String& password, bool save)
 {
+    applyHostname();
     WiFi.mode(WIFI_STA);
+    applyHostname();
     WiFi.begin(ssid.c_str(), password.length() ? password.c_str() : nullptr);
 
     mode = WifiMode::Connecting;
@@ -115,6 +150,7 @@ void WifiManager::update()
         if (WiFi.status() == WL_CONNECTED)
         {
             mode = WifiMode::Connected;
+            startMdns();
         }
         else if (millis() - connectStartedAt > CONNECT_TIMEOUT_MS)
         {

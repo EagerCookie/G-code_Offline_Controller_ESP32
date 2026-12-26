@@ -39,7 +39,8 @@ public:
     uint32_t getTotalLines() const;
     bool hasValidProjectBounds() const;
 
-    void updateMachineState(JobState jobState, const GrblStatus &status, uint32_t currentLine, uint32_t totalLinesParam, unsigned long elapsedSeconds, size_t filePosition, size_t fileSize);
+    void updateMachineState(JobState jobState, const GrblStatus &status, uint32_t currentLine, uint32_t totalLinesParam, unsigned long elapsedSeconds, size_t filePosition, size_t fileSize, bool framingRunning = false, bool framingPaused = false);
+    bool handleTouch(const TouchEvent& event) override;
 
     const GCodePoint* getPreviewPoints() const { return gcodePreview.getPoints(); }
     uint16_t getPreviewPointCount() const { return gcodePreview.getPointCount(); }
@@ -58,11 +59,14 @@ private:
 
     // Panel XYZ
     PanelWidget xyzPanel;
-    LabelWidget labelX, valueX;
-    LabelWidget labelY, valueY;
-    LabelWidget labelZ, valueZ;
+    LabelWidget labelX, valueX, secX;
+    LabelWidget labelY, valueY, secY;
+    LabelWidget labelZ, valueZ, secZ;
     LabelWidget labelS, valueS;
     LabelWidget elapsedTimeLabel;
+    bool showMachinePrimary = false;
+    GrblStatus lastStatus;
+    void refreshCoordLabels();
     // Power
     LabelWidget powerLabel;
     ProgressBarWidget powerBar;

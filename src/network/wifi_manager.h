@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include <Preferences.h>
 #include <vector>
+#include "../../include/config.h"
 
 struct WifiNetwork
 {
@@ -38,6 +39,9 @@ public:
     String getIP() const;
     String getConnectedSSID() const;
 
+    void setHostname(const String& hostname);
+    String getHostname() const;
+
 private:
     Preferences prefs;
 
@@ -52,6 +56,11 @@ private:
     static constexpr const char* AP_SSID = "CNC-Controller";
     static constexpr const char* AP_PASSWORD = "cnc12345";
 
+    String deviceHostname = DEVICE_HOSTNAME_DEFAULT;
+    bool mdnsStarted = false;
+
     void startAccessPoint();
     bool tryStoredCredentials();
+    void applyHostname();
+    void startMdns();
 };

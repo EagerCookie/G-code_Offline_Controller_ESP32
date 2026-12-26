@@ -96,6 +96,11 @@ void ScreenManager::setMachineStatus(bool connected)
 { 
     header.setMachineStatus(connected); 
 }
+
+void ScreenManager::setGrblState(GrblState state, bool connected)
+{
+    header.setGrblState(state, connected);
+}
 void ScreenManager::showInitialScreen(uint8_t id)
 {
     if (id >= MAX_SCREENS || screens[id].screen == nullptr)

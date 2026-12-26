@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <vector>
 #include "../storage/istorage_driver.h"
 #include "gcode_parser.h"
 
@@ -11,8 +12,7 @@ struct GCodeFileInfo
     bool valid = false;
     float minX = 0, minY = 0, maxX = 0, maxY = 0;
     uint32_t totalLines = 0;
-    uint16_t previewPointCount = 0;
-    GCodePosition previewPoints[MAX_PREVIEW_POINTS];
+    std::vector<GCodePosition> previewPoints;
 };
 
 class GCodeFileAnalyzer

@@ -11,7 +11,7 @@ bool ILI9341Driver::begin()
     tft.init();
     tft.setRotation(1);
     tft.fillScreen(TFT_BLACK);
-    invertDisplay(true);
+    invertDisplay(false);
     if (TFT_BACKLIGHT_PIN >= 0)
     {
         ledcAttach(TFT_BACKLIGHT_PIN, BACKLIGHT_LEDC_FREQ, BACKLIGHT_LEDC_RESOLUTION);

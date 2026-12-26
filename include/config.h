@@ -1,7 +1,9 @@
 #pragma once
+#include <cstdint>
 
 constexpr const char* CONTROL_NAME = "G-code Offline Controller";
 constexpr const char* CONTROL_VERSION = "v1.7.5";
+constexpr const char* DEVICE_HOSTNAME_DEFAULT = "CNC-Machine";
 
 // Fallback values ​​for Grbl parameters.
 // These are only used if the connected machine has not yet responded with "$$" (or in simulated mode
@@ -52,6 +54,18 @@ constexpr float SAFE_Z_HEIGHT = 10.0f;
 constexpr bool SCREEN_SLEEP_ENABLED_DEFAULT = true;
 constexpr uint16_t SCREEN_SLEEP_MINUTES_DEFAULT = 5;
 
-constexpr uint32_t BUZZER_FREQUENCY = 2500;
-constexpr uint16_t BUZZER_DURATION_MS = 30;
+constexpr uint32_t BUZZER_FREQUENCY = 2100;
+constexpr uint16_t BUZZER_DURATION_MS = 18;
 constexpr bool BUZZER_ENABLED_DEFAULT = true;
+
+// Hardware feature configuration
+#define ENABLE_CH376_USB 0
+#define BUZZER_IS_ACTIVE 0
+#define BUZZER_ACTIVE_LEVEL HIGH
+#define ENABLE_WS2812 1
+#define WS2812_COLOR_ORDER LED_COLOR_ORDER_RGB
+constexpr uint8_t STATUS_LED_COUNT = 4;
+constexpr uint8_t STATUS_LED_BRIGHTNESS_DEFAULT = 25;
+constexpr uint8_t STATUS_LED_MODE_DEFAULT = 1; // 1 = Smart (Panel + Progress)
+#define OTA_REQUIRE_RESET_PIN 0
+#define OTA_RESET_ACTIVE_LEVEL LOW

@@ -54,6 +54,14 @@ private:
     void closeFile();
     void completeJob();
     void failRead();
+    void abortExternalJob(const char* reason);
+    bool syncWithMachineState();
+
+    uint32_t jobResetCount = 0;
+    bool sawHoldSincePause = false;
+    bool uiResumeGraceActive = false;
+    unsigned long lastUiResumeAt = 0;
+    static constexpr unsigned long UI_RESUME_GRACE_MS = 600;
 
     unsigned long jobStartedAt = 0;
     unsigned long pausedAccumulated = 0;

@@ -26,6 +26,7 @@ public:
     void setUsbStatus(bool connected);
     void setWifiStatus(bool connected);
     void setMachineStatus(bool connected);
+    void setGrblState(GrblState state, bool connected);
     void showInitialScreen(uint8_t id);
     void switchToScreen(uint8_t id);
 
